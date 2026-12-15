@@ -22,11 +22,20 @@ export default function AppTabs() {
       <TabSlot style={{ height: '100%' }} />
       <TabList asChild>
         <CustomTabList>
-          <TabTrigger name="home" href="/" asChild>
-            <TabButton>Home</TabButton>
+          <TabTrigger name="summary" href="/(tabs)" asChild>
+            <TabButton>Summary</TabButton>
           </TabTrigger>
-          <TabTrigger name="explore" href="/explore" asChild>
-            <TabButton>Explore</TabButton>
+          <TabTrigger name="estimates" href="/estimates" asChild>
+            <TabButton>Estimates</TabButton>
+          </TabTrigger>
+          <TabTrigger name="work-orders" href="/work-orders" asChild>
+            <TabButton>Work Orders</TabButton>
+          </TabTrigger>
+          <TabTrigger name="invoices" href="/invoices" asChild>
+            <TabButton>Invoices</TabButton>
+          </TabTrigger>
+          <TabTrigger name="directory" href="/directory" asChild>
+            <TabButton>Directory</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>
@@ -58,7 +67,7 @@ export function CustomTabList(props: TabListProps) {
     <View {...props} style={styles.tabListContainer}>
       <ThemedView type="backgroundElement" style={styles.innerContainer}>
         <ThemedText type="smallBold" style={styles.brandText}>
-          Expo Starter
+          Tekton
         </ThemedText>
 
         {props.children}

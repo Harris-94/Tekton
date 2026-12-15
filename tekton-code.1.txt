@@ -1,0 +1,3182 @@
+﻿
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\directory.tsx ===
+
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Button, Card, EmptyState, Screen, SegmentedControl, TextField } from '@/components/ui';
+import { useSession } from '@/context/session';
+import { insertRow, useSupabaseList } from '@/hooks/use-supabase-list';
+import { errorMessage, pickString } from '@/utils/format';
+
+type DirectoryTab = 'clients' | 'technicians';
+
+export default function DirectoryScreen() {
+  const { session } = useSession();
+  const [view, setView] = useState<DirectoryTab>('clients');
+  const [search, setSearch] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [phone, setPhone] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [businessName, setBusinessName] = useState('');
+  const [email1, setEmail1] = useState('');
+  const [address1, setAddress1] = useState('');
+  const [address2, setAddress2] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [techName, setTechName] = useState('');
+  const [techEmail, setTechEmail] = useState('');
+  const [payRate, setPayRate] = useState('');
+  const [billableRate, setBillableRate] = useState('');
+  const [plumbingCert, setPlumbingCert] = useState(false);
+  const [electricalCert, setElectricalCert] = useState(false);
+  const [hvacCert, setHvacCert] = useState(false);
+
+  const clients = useSupabaseList('clients');
+  const technicians = useSupabaseList('technicians');
+  const active = view === 'clients' ? clients : technicians;
+  const singular = view === 'clients' ? 'Client' : 'Technician';
+
+  const q = search.trim().toLowerCase();
+  const filteredRows = active.rows.filter((row) => {
+    if (!q) return true;
+    const hay = [
+      pickString(row, ['business_name']),
+      pickString(row, ['contact_name']),
+      pickString(row, ['name']),
+      pickString(row, ['phone']),
+      pickString(row, ['email_1']),
+      pickString(row, ['email']),
+      pickString(row, ['address_1']),
+      pickString(row, ['address_2']),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+
+  function resetForm() {
+    setPhone(''); setContactName(''); setBusinessName('');
+    setEmail1(''); setAddress1(''); setAddress2(''); setNotes('');
+    setTechName(''); setTechEmail(''); setPayRate(''); setBillableRate('');
+    setPlumbingCert(false); setElectricalCert(false); setHvacCert(false);
+    setFormError(null);
+  }
+  async function onCreate() {
+    setFormError(null);
+    if (view === 'clients') {
+      if (!contactName.trim() && !businessName.trim()) {
+        setFormError('Enter a contact name or business name.');
+        return;
+      }
+      setSaving(true);
+      try {
+        const { error } = await insertRow('clients', {
+          contact_name: contactName.trim() || null,
+          business_name: businessName.trim() || null,
+          phone: phone.trim() || null,
+          email_1: email1.trim() || null,
+          address_1: address1.trim() || null,
+          address_2: address2.trim() || null,
+          notes: notes.trim() || null,
+        }, session?.user.id);
+        if (error) throw error;
+        resetForm(); setShowForm(false); await clients.refresh();
+      } catch (err) { setFormError(errorMessage(err)); }
+      finally { setSaving(false); }
+      return;
+    }
+
+    if (!techName.trim()) { setFormError('Enter a technician name.'); return; }
+    setSaving(true);
+    try {
+      const { error } = await insertRow('technicians', {
+        name: techName.trim(),
+        phone: phone.trim() || null,
+        email: techEmail.trim() || null,
+        pay_rate: payRate ? Number(payRate) : null,
+        billable_rate: billableRate ? Number(billableRate) : null,
+        plumbing_cert: plumbingCert,
+        electrical_cert: electricalCert,
+        hvac_cert: hvacCert,
+        active: true,
+      }, session?.user.id);
+      if (error) throw error;
+      resetForm(); setShowForm(false); await technicians.refresh();
+    } catch (err) { setFormError(errorMessage(err)); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <Screen refreshing={active.loading} onRefresh={active.refresh}>
+      <View style={styles.header}>
+        <ThemedText type="subtitle">Directory ({filteredRows.length})</ThemedText>
+        <SegmentedControl
+          value={view}
+          onChange={(next) => { setView(next as DirectoryTab); setSearch(''); setShowForm(false); resetForm(); }}
+          options={[{ label: 'Clients', value: 'clients' }, { label: 'Technicians', value: 'technicians' }]}
+        />
+        <TextField
+          label={`Search ${view}`}
+          placeholder={view === 'clients' ? 'Name, business, phone, or address...' : 'Technician name...'}
+          value={search}
+          onChangeText={setSearch}
+        />
+        <Button label={showForm ? 'Cancel' : `+ Add ${singular}`} variant={showForm ? 'ghost' : 'primary'} onPress={() => setShowForm((v) => !v)} />
+      </View>
+
+      {showForm && view === 'clients' ? (
+        <Card>
+          <TextField label="Contact Name" placeholder="Jane Doe" value={contactName} onChangeText={setContactName} />
+          <TextField label="Business Name" placeholder="Oakwood Properties" value={businessName} onChangeText={setBusinessName} />
+          <TextField label="Phone" keyboardType="phone-pad" placeholder="(555) 123-4567" value={phone} onChangeText={setPhone} />
+          <TextField label="Email" autoCapitalize="none" keyboardType="email-address" placeholder="billing@example.com" value={email1} onChangeText={setEmail1} />
+          <TextField label="Street Address" placeholder="123 Main St" value={address1} onChangeText={setAddress1} />
+          <TextField label="City, State, Zip" placeholder="Denver, CO 80229" value={address2} onChangeText={setAddress2} />
+          <TextField label="Notes" placeholder="Gate codes, billing notes..." value={notes} onChangeText={setNotes} />
+          {formError ? <ThemedText type="small" themeColor="danger">{formError}</ThemedText> : null}
+          <Button label="Save Client" loading={saving} onPress={() => void onCreate()} />
+        </Card>
+      ) : null}
+
+      {showForm && view === 'technicians' ? (
+        <Card>
+          <TextField label="Technician Name" placeholder="Mike Smith" value={techName} onChangeText={setTechName} />
+          <TextField label="Phone" keyboardType="phone-pad" placeholder="(555) 987-6543" value={phone} onChangeText={setPhone} />
+          <TextField label="Email" autoCapitalize="none" keyboardType="email-address" placeholder="mike@company.com" value={techEmail} onChangeText={setTechEmail} />
+          <TextField label="Pay Rate ($/hr)" keyboardType="decimal-pad" placeholder="35" value={payRate} onChangeText={setPayRate} />
+          <TextField label="Billable Rate ($/hr)" keyboardType="decimal-pad" placeholder="95" value={billableRate} onChangeText={setBillableRate} />
+          <View style={styles.certRow}>
+            {(['Plumbing', 'Electrical', 'HVAC'] as const).map((cert) => {
+              const isOn = cert === 'Plumbing' ? plumbingCert : cert === 'Electrical' ? electricalCert : hvacCert;
+              const toggle = cert === 'Plumbing' ? () => setPlumbingCert(!plumbingCert) : cert === 'Electrical' ? () => setElectricalCert(!electricalCert) : () => setHvacCert(!hvacCert);
+              return (
+                <Pressable key={cert} onPress={toggle} style={[styles.certChip, isOn && styles.certChipActive]}>
+                  <ThemedText type="smallBold" style={isOn ? styles.certTextActive : undefined}>{isOn ? `âœ“ ${cert}` : cert}</ThemedText>
+                </Pressable>
+              );
+            })}
+          </View>
+          {formError ? <ThemedText type="small" themeColor="danger">{formError}</ThemedText> : null}
+          <Button label="Save Technician" loading={saving} onPress={() => void onCreate()} />
+        </Card>
+      ) : null}
+
+      {active.error ? <EmptyState title={`Could not load ${view}`} detail={active.error} /> : null}
+      {!active.error && !active.loading && filteredRows.length === 0 ? (
+        <EmptyState title={`No matching ${view}`} detail={q ? 'Try a different search term.' : `Add a ${singular.toLowerCase()} to get started.`} />
+      ) : null}
+
+      {filteredRows.map((row, idx) => {
+        if (view === 'clients') {
+          const title = [pickString(row, ['business_name']), pickString(row, ['contact_name'])].filter(Boolean).join(' â€” ') || 'Client';
+          const addr = [pickString(row, ['address_1']), pickString(row, ['address_2'])].filter(Boolean).join(', ');
+          return (
+            <Card key={String(row.id ?? idx)}>
+              <ThemedText type="smallBold">{title}</ThemedText>
+              {addr ? <ThemedText type="small" themeColor="textSecondary">{addr}</ThemedText> : null}
+              {pickString(row, ['phone']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['phone'])}</ThemedText> : null}
+              {pickString(row, ['email_1']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['email_1'])}</ThemedText> : null}
+            </Card>
+          );
+        }
+        const certs = [row.plumbing_cert && 'Plumbing', row.electrical_cert && 'Electrical', row.hvac_cert && 'HVAC'].filter(Boolean).join(' â€¢ ');
+        return (
+          <Card key={String(row.id ?? idx)}>
+            <ThemedText type="smallBold">{pickString(row, ['name']) || 'Technician'}</ThemedText>
+            {row.billable_rate != null ? <ThemedText type="small" themeColor="textSecondary">${String(row.billable_rate)}/hr billable</ThemedText> : null}
+            {certs ? <ThemedText type="small" themeColor="textSecondary">{certs}</ThemedText> : null}
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { gap: 12 },
+  certRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 4 },
+  certChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#CBD5E1' },
+  certChipActive: { backgroundColor: '#F97316', borderColor: '#F97316' },
+  certTextActive: { color: '#FFFFFF' },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\estimates.tsx ===
+
+import { useState } from 'react';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components/ui';
+import { useSession } from '@/context/session';
+import { useSupabaseList } from '@/hooks/use-supabase-list';
+import { supabase } from '../../../lib/supabase';
+import { errorMessage, formatMoney, pickString, type Row } from '@/utils/format';
+
+type DraftItem = { item_type: string; description: string; quantity: string; unit_price: string };
+
+export default function EstimatesScreen() {
+  const { session } = useSession();
+  const estimates = useSupabaseList('estimates');
+  const clients = useSupabaseList('clients');
+
+  const [showForm, setShowForm] = useState(false);
+  const [clientSearch, setClientSearch] = useState('');
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [serviceAddress, setServiceAddress] = useState('');
+  const [description, setDescription] = useState('');
+  const [suppliesEst, setSuppliesEst] = useState('');
+  const [items, setItems] = useState<DraftItem[]>([{ item_type: 'Labor', description: '', quantity: '1', unit_price: '' }]);
+  const [saving, setSaving] = useState(false);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [estItems, setEstItems] = useState<Row[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+
+  const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
+
+  async function toggleItems(estId: string) {
+    if (expandedId === estId) { setExpandedId(null); return; }
+    setExpandedId(estId);
+    setLoadingItems(true);
+    const { data } = await supabase.from('estimate_items').select('*').eq('estimate_id', estId);
+    setEstItems((data ?? []) as Row[]);
+    setLoadingItems(false);
+  }
+
+  function selectClient(c: Row) {
+    setSelectedClientId(String(c.id));
+    const addr = [pickString(c, ['address_1']), pickString(c, ['address_2'])].filter(Boolean).join(', ');
+    setServiceAddress(addr);
+  }
+
+  function updateItem(idx: number, key: keyof DraftItem, val: string) {
+    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, [key]: val } : it)));
+  }
+
+  const itemsTotal = items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+  const grandTotal = itemsTotal + (Number(suppliesEst) || 0);
+
+  function resetForm() {
+    setClientSearch('');
+    setSelectedClientId(null); setServiceAddress(''); setDescription(''); setSuppliesEst('');
+    setItems([{ item_type: 'Labor', description: '', quantity: '1', unit_price: '' }]);
+    setFormError(null);
+  }
+
+  async function onCreate() {
+    if (!selectedClientId) { setFormError('Select a client above.'); return; }
+    if (!description.trim()) { setFormError('Enter a job description.'); return; }
+    setSaving(true); setFormError(null);
+    try {
+      const { data: est, error: estErr } = await supabase
+        .from('estimates')
+        .insert({
+          user_id: session?.user.id,
+          client_id: selectedClientId,
+          service_address: serviceAddress.trim() || null,
+          description: description.trim(),
+          supplies_estimate: Number(suppliesEst) || 0,
+          total_amount: grandTotal,
+          status: 'draft',
+        })
+        .select()
+        .single();
+      if (estErr) throw estErr;
+
+      const validItems = items
+        .filter((it) => it.description.trim())
+        .map((it) => {
+          const qty = Number(it.quantity) || 1;
+          const price = Number(it.unit_price) || 0;
+          return { estimate_id: est.id, item_type: it.item_type, description: it.description.trim(), quantity: qty, unit_price: price, line_total: qty * price };
+        });
+
+      if (validItems.length > 0) {
+        const { error: itemErr } = await supabase.from('estimate_items').insert(validItems);
+        if (itemErr) throw itemErr;
+      }
+      resetForm(); setShowForm(false); await estimates.refresh();
+    } catch (err) { setFormError(errorMessage(err)); }
+    finally { setSaving(false); }
+  }
+  async function convertToWorkOrder(est: Row) {
+    const estId = String(est.id);
+    setConvertingId(estId);
+    try {
+      const { data: wo, error: woErr } = await supabase
+        .from('work_orders')
+        .insert({
+          user_id: session?.user.id,
+          estimate_id: estId,
+          client_id: est.client_id,
+          service_address: est.service_address,
+          description: est.description,
+          is_complete: false,
+        })
+        .select()
+        .single();
+      if (woErr) throw woErr;
+
+      const { data: estItemsData } = await supabase.from('estimate_items').select('*').eq('estimate_id', estId);
+      if (estItemsData && estItemsData.length > 0) {
+        const woItems = estItemsData.map((it) => ({
+          work_order_id: wo.id,
+          item_type: it.item_type,
+          description: it.description,
+          quantity: it.quantity,
+          unit_price: it.unit_price,
+          line_total: it.line_total,
+        }));
+        await supabase.from('work_order_items').insert(woItems);
+      }
+
+      await supabase.from('estimates').update({ status: 'approved' }).eq('id', estId);
+      await estimates.refresh();
+      Alert.alert('Work Order Created', `Estimate #${est.estimate_number} converted to Work Order #${wo.work_order_number}.`);
+    } catch (err) { Alert.alert('Conversion Failed', errorMessage(err)); }
+    finally { setConvertingId(null); }
+  }
+
+  return (
+    <Screen refreshing={estimates.loading} onRefresh={() => { void estimates.refresh(); void clients.refresh(); }}>
+      <View style={styles.header}>
+        <ThemedText type="subtitle">Estimates</ThemedText>
+        <Button label={showForm ? 'Cancel' : '+ New Estimate'} variant={showForm ? 'ghost' : 'primary'} onPress={() => { if (!showForm) void clients.refresh(); setShowForm((v) => !v); }} />
+      </View>
+
+      {showForm ? (
+        <Card>
+          <TextField label="Search Client" placeholder="Type name, business, or address..." value={clientSearch} onChangeText={setClientSearch} />
+          <View style={styles.chipRow}>
+            {clients.rows
+              .filter((c) => {
+                const id = String(c.id);
+                if (selectedClientId === id) return true;
+                const q = clientSearch.trim().toLowerCase();
+                if (!q) return false;
+                return [pickString(c, ['business_name']), pickString(c, ['contact_name']), pickString(c, ['address_1'])].join(' ').toLowerCase().includes(q);
+              })
+              .slice(0, 8)
+              .map((c) => {
+                const id = String(c.id);
+                const label = pickString(c, ['business_name']) || pickString(c, ['contact_name']) || 'Client';
+                const active = selectedClientId === id;
+                return (
+                  <Pressable key={id} onPress={() => selectClient(c)} style={[styles.chip, active && styles.chipActive]}>
+                    <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{label}</ThemedText>
+                  </Pressable>
+                );
+              })}
+          </View>
+          <TextField label="Service Address" placeholder="123 Main St" value={serviceAddress} onChangeText={setServiceAddress} />
+          <TextField label="Scope / Description" placeholder="Replace water heater & test pressure" value={description} onChangeText={setDescription} />
+          <TextField label="Estimated Supplies ($)" keyboardType="decimal-pad" placeholder="0.00" value={suppliesEst} onChangeText={setSuppliesEst} />
+
+          <ThemedText type="smallBold">Line Items</ThemedText>
+          {items.map((it, idx) => (
+            <View key={idx} style={styles.itemBox}>
+              <TextField label={`Item #${idx + 1} Description`} placeholder="Labor or part" value={it.description} onChangeText={(v) => updateItem(idx, 'description', v)} />
+              <View style={styles.row}>
+                <View style={styles.half}><TextField label="Qty" keyboardType="decimal-pad" value={it.quantity} onChangeText={(v) => updateItem(idx, 'quantity', v)} /></View>
+                <View style={styles.half}><TextField label="Unit Price ($)" keyboardType="decimal-pad" placeholder="95" value={it.unit_price} onChangeText={(v) => updateItem(idx, 'unit_price', v)} /></View>
+              </View>
+            </View>
+          ))}
+          <Button label="+ Add Line Item" variant="ghost" onPress={() => setItems([...items, { item_type: 'Labor', description: '', quantity: '1', unit_price: '' }])} />
+          <ThemedText type="smallBold">Total: {formatMoney(grandTotal)}</ThemedText>
+          {formError ? <ThemedText type="small" themeColor="danger">{formError}</ThemedText> : null}
+          <Button label="Save Estimate" loading={saving} onPress={() => void onCreate()} />
+        </Card>
+      ) : null}
+
+      {estimates.error ? <EmptyState title="Could not load estimates" detail={estimates.error} /> : null}
+      {!estimates.error && !estimates.loading && estimates.rows.length === 0 ? (
+        <EmptyState title="No estimates yet" detail="Create an estimate to price a job." />
+      ) : null}
+
+      {estimates.rows.map((row) => {
+        const estId = String(row.id);
+        const client = clientMap.get(String(row.client_id));
+        const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Client';
+        const status = pickString(row, ['status']) || 'draft';
+        const isApproved = status.toLowerCase() === 'approved';
+        return (
+          <Card key={estId}>
+            <View style={styles.rowTop}>
+              <ThemedText type="smallBold">#{String(row.estimate_number ?? '')} - {clientName}</ThemedText>
+              <Badge label={status} />
+            </View>
+            {pickString(row, ['description']) ? <ThemedText type="small">{pickString(row, ['description'])}</ThemedText> : null}
+            {pickString(row, ['service_address']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['service_address'])}</ThemedText> : null}
+            <ThemedText type="smallBold">{formatMoney(Number(row.total_amount) || 0)}</ThemedText>
+
+            <Button label={expandedId === estId ? 'Hide Items' : 'View Items'} variant="ghost" onPress={() => void toggleItems(estId)} />
+            {expandedId === estId ? (
+              <View style={styles.itemBox}>
+                {loadingItems ? <ThemedText type="small">Loading items...</ThemedText> : null}
+                {!loadingItems && estItems.length === 0 ? <ThemedText type="small" themeColor="textSecondary">No line items.</ThemedText> : null}
+                {estItems.map((it, i) => (
+                  <ThemedText key={String(it.id ?? i)} type="small">
+                    â€¢ {pickString(it, ['description'])} ({String(it.quantity)}x @ {formatMoney(Number(it.unit_price) || 0)}) = {formatMoney(Number(it.line_total) || 0)}
+                  </ThemedText>
+                ))}
+              </View>
+            ) : null}
+
+            {!isApproved ? (
+              <Button label="Convert to Work Order" loading={convertingId === estId} onPress={() => void convertToWorkOrder(row)} />
+            ) : null}
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { gap: 12 },
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#CBD5E1' },
+  chipActive: { backgroundColor: '#F97316', borderColor: '#F97316' },
+  chipTextActive: { color: '#FFFFFF' },
+  itemBox: { borderTopWidth: 1, borderColor: '#E2E8F0', paddingTop: 8, marginTop: 4, gap: 4 },
+  row: { flexDirection: 'row', gap: 8 },
+  half: { flex: 1 },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\index.tsx ===
+
+import { useEffect, useState } from 'react';
+import { Alert, Image, StyleSheet, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+
+import { ThemedText } from '@/components/themed-text';
+import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components/ui';
+import { useSession } from '@/context/session';
+import { useSupabaseList } from '@/hooks/use-supabase-list';
+import { useUserRole } from '@/hooks/use-user-role';
+import { supabase } from '../../../lib/supabase';
+import { errorMessage, formatMoney, pickString, type Row } from '@/utils/format';
+
+export default function SummaryScreen() {
+  const { session, signOut } = useSession();
+  const { isTech, techName } = useUserRole();
+  const invoices = useSupabaseList('invoices');
+  const workOrders = useSupabaseList('work_orders');
+  const estimates = useSupabaseList('estimates');
+  const timeEntries = useSupabaseList('time_entries');
+  const technicians = useSupabaseList('technicians');
+
+  const [showProfile, setShowProfile] = useState(false);
+  const [companyName, setCompanyName] = useState('Tekton Field Services');
+  const [companyPhone, setCompanyPhone] = useState('');
+  const [companyEmail, setCompanyEmail] = useState('');
+  const [companyAddress, setCompanyAddress] = useState('');
+  const [defaultRate, setDefaultRate] = useState('95');
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  async function loadProfile() {
+    if (!session?.user.id || isTech) return;
+    const { data } = await supabase
+      .from('company_profiles')
+      .select('*')
+      .eq('user_id', session.user.id)
+      .maybeSingle();
+    if (data) {
+      setCompanyName(data.company_name || 'Tekton Field Services');
+      setCompanyPhone(data.phone || '');
+      setCompanyEmail(data.email || '');
+      setCompanyAddress(data.address || '');
+      setDefaultRate(String(data.default_billable_rate ?? 95));
+      setLogoUrl(data.logo_url || null);
+    }
+  }
+
+  useEffect(() => {
+    void loadProfile();
+  }, [session?.user.id, isTech]);
+
+  async function pickLogo() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) { Alert.alert('Permission Needed', 'Allow photo library access to pick a logo.'); return; }
+    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.5, allowsEditing: true, aspect: [1, 1] });
+    if (res.canceled || !res.assets?.[0]) return;
+    try {
+      const uid = session?.user.id ?? 'anon';
+      const resp = await fetch(res.assets[0].uri);
+      const blob = await resp.blob();
+      const path = `${uid}/logo_${Date.now()}.jpg`;
+      const { error } = await supabase.storage.from('job-assets').upload(path, blob, { contentType: 'image/jpeg' });
+      if (error) throw error;
+      const { data } = supabase.storage.from('job-assets').getPublicUrl(path);
+      setLogoUrl(data.publicUrl);
+    } catch (err) { Alert.alert('Logo Upload Failed', errorMessage(err)); }
+  }
+
+  async function saveProfile() {
+    if (!session?.user.id) return;
+    setSavingProfile(true);
+    try {
+      const { error } = await supabase.from('company_profiles').upsert({
+        user_id: session.user.id,
+        company_name: companyName.trim() || 'Tekton Field Services',
+        phone: companyPhone.trim() || null,
+        email: companyEmail.trim() || null,
+        address: companyAddress.trim() || null,
+        default_billable_rate: Number(defaultRate) || 95,
+        logo_url: logoUrl,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+      setShowProfile(false);
+      Alert.alert('Saved', 'Company profile updated!');
+    } catch (err) { Alert.alert('Save Error', errorMessage(err)); }
+    finally { setSavingProfile(false); }
+  }
+  const paidInvoices = invoices.rows.filter((r) => Boolean(r.is_paid));
+  const unpaidInvoices = invoices.rows.filter((r) => !r.is_paid);
+  const totalRevenue = sumTotal(paidInvoices);
+  const unpaidAmount = sumTotal(unpaidInvoices);
+
+  const openWorkOrders = workOrders.rows.filter((r) => !r.is_complete);
+  const pendingEstimates = estimates.rows.filter((r) => pickString(r, ['status']).toLowerCase() !== 'approved');
+  const pendingEstValue = sumTotal(pendingEstimates);
+
+  const activePunches = timeEntries.rows.filter((te) => !te.clock_out_at);
+  const techMap = new Map(technicians.rows.map((t) => [String(t.id), t]));
+
+  const loading = workOrders.loading || timeEntries.loading || (!isTech && (invoices.loading || estimates.loading));
+  const anyError = workOrders.error ?? (!isTech ? (invoices.error ?? estimates.error) : null);
+
+  function refreshAll() {
+    void workOrders.refresh();
+    void timeEntries.refresh();
+    void technicians.refresh();
+    if (!isTech) {
+      void loadProfile();
+      void invoices.refresh();
+      void estimates.refresh();
+    }
+  }
+
+  return (
+    <Screen refreshing={loading} onRefresh={refreshAll}>
+      <View style={styles.headerRow}>
+        {!isTech && logoUrl ? <Image source={{ uri: logoUrl }} style={styles.logo} /> : null}
+        <View style={styles.headerText}>
+          <ThemedText type="subtitle">{isTech ? `Welcome, ${techName || 'Technician'}` : companyName}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            {session?.user.email ?? 'Signed in'} {isTech ? 'â€¢ Field Technician' : ''}
+          </ThemedText>
+        </View>
+      </View>
+
+      {!isTech ? (
+        <Button
+          label={showProfile ? 'Close Company Settings' : 'Company Profile & Branding'}
+          variant="ghost"
+          onPress={() => setShowProfile((v) => !v)}
+        />
+      ) : null}
+
+      {!isTech && showProfile ? (
+        <Card>
+          <ThemedText type="smallBold">Company Profile</ThemedText>
+          <Button label={logoUrl ? 'Change Company Logo' : '+ Upload Company Logo'} variant="ghost" onPress={() => void pickLogo()} />
+          <TextField label="Company Name" value={companyName} onChangeText={setCompanyName} />
+          <TextField label="Business Phone" keyboardType="phone-pad" placeholder="(555) 123-4567" value={companyPhone} onChangeText={setCompanyPhone} />
+          <TextField label="Business Email" autoCapitalize="none" keyboardType="email-address" placeholder="billing@company.com" value={companyEmail} onChangeText={setCompanyEmail} />
+          <TextField label="Business Address" placeholder="Denver, CO" value={companyAddress} onChangeText={setCompanyAddress} />
+          <TextField label="Default Billable Rate ($/hr)" keyboardType="decimal-pad" value={defaultRate} onChangeText={setDefaultRate} />
+          <Button label="Save Company Profile" loading={savingProfile} onPress={() => void saveProfile()} />
+        </Card>
+      ) : null}
+
+      {activePunches.length > 0 ? (
+        <Card>
+          <View style={styles.rowTop}>
+            <ThemedText type="smallBold">{isTech ? 'Your Active Shift' : 'Active Clocked-In Techs'}</ThemedText>
+            <Badge label={`${activePunches.length} On-Site`} tone="warning" />
+          </View>
+          {activePunches.map((te, idx) => {
+            const tech = te.technician_id ? techMap.get(String(te.technician_id)) : null;
+            const name = tech ? pickString(tech, ['name']) : 'Technician';
+            const started = te.clock_in_at ? new Date(String(te.clock_in_at)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+            return (
+              <ThemedText key={String(te.id ?? idx)} type="small" themeColor="textSecondary">
+                â€¢ {name} â€” clocked in at {started}
+              </ThemedText>
+            );
+          })}
+        </Card>
+      ) : null}
+
+      <View style={styles.grid}>
+        <StatCard
+          label={isTech ? 'Your Assigned Jobs' : 'Open Work Orders'}
+          value={String(openWorkOrders.length)}
+          detail={`${workOrders.rows.length} total jobs`}
+        />
+        {!isTech ? (
+          <>
+            <StatCard label="Collected Revenue" value={formatMoney(totalRevenue)} detail={`${paidInvoices.length} paid invoices`} />
+            <StatCard label="Unpaid Balance" value={formatMoney(unpaidAmount)} detail={`${unpaidInvoices.length} unpaid invoices`} />
+            <StatCard label="Pending Estimates" value={String(pendingEstimates.length)} detail={`${formatMoney(pendingEstValue)} pipeline`} />
+          </>
+        ) : null}
+      </View>
+
+      {anyError ? <EmptyState title="Could not load dashboard" detail={anyError} /> : null}
+
+      <Button label="Sign Out" variant="secondary" onPress={() => void signOut()} />
+    </Screen>
+  );
+}
+
+function StatCard({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <Card style={styles.stat}>
+      <ThemedText type="small" themeColor="textSecondary">{label}</ThemedText>
+      <ThemedText type="subtitle">{value}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">{detail}</ThemedText>
+    </Card>
+  );
+}
+
+function sumTotal(rows: Row[]) {
+  return rows.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
+}
+
+const styles = StyleSheet.create({
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headerText: { flex: 1, gap: 2 },
+  logo: { width: 48, height: 48, borderRadius: 10, backgroundColor: '#0F172A' },
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  grid: { gap: 12 },
+  stat: { minHeight: 100, justifyContent: 'center' },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\invoices.tsx ===
+
+import { useState } from 'react';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Badge, Card, EmptyState, Screen, TextField } from '@/components/ui';
+import { useSession } from '@/context/session';
+import { useSupabaseList } from '@/hooks/use-supabase-list';
+import { supabase } from '../../../lib/supabase';
+import { errorMessage, formatMoney, pickString, type Row } from '@/utils/format';
+
+export default function InvoicesScreen() {
+  const { session } = useSession();
+  const invoices = useSupabaseList('invoices');
+  const clients = useSupabaseList('clients');
+
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [lineItems, setLineItems] = useState<Row[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [testEmail, setTestEmail] = useState('');
+
+  const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
+
+  const total = invoices.rows.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
+  const unpaid = invoices.rows.filter((r) => !r.is_paid);
+  const unpaidTotal = unpaid.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
+
+  async function toggleExpand(invId: string) {
+    if (expandedId === invId) { setExpandedId(null); return; }
+    setExpandedId(invId);
+    setLoadingItems(true);
+    const { data } = await supabase.from('invoice_items').select('*').eq('invoice_id', invId);
+    setLineItems((data ?? []) as Row[]);
+    setLoadingItems(false);
+  }
+
+  async function togglePaid(inv: Row) {
+    const invId = String(inv.id);
+    const nextPaid = !inv.is_paid;
+    const today = new Date().toISOString().slice(0, 10);
+    setTogglingId(invId);
+    try {
+      const { error } = await supabase
+        .from('invoices')
+        .update({ is_paid: nextPaid, paid_date: nextPaid ? today : null })
+        .eq('id', invId);
+      if (error) throw error;
+      await invoices.refresh();
+    } catch (err) { Alert.alert('Update Failed', errorMessage(err)); }
+    finally { setTogglingId(null); }
+  }
+
+  function confirmDelete(inv: Row) {
+    Alert.alert(
+      `Delete Invoice #${inv.invoice_number}?`,
+      'This will permanently remove this invoice and its line items.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              const invId = String(inv.id);
+              await supabase.from('invoice_items').delete().eq('invoice_id', invId);
+              const { error } = await supabase.from('invoices').delete().eq('id', invId);
+              if (error) { Alert.alert('Delete Failed', errorMessage(error)); return; }
+              await invoices.refresh();
+            })();
+          },
+        },
+      ],
+    );
+  }
+  async function emailInvoice(inv: Row) {
+    const apiKey = process.env.EXPO_PUBLIC_RESEND_API_KEY;
+    if (!apiKey) {
+      Alert.alert('Resend Key Missing', 'Add EXPO_PUBLIC_RESEND_API_KEY=re_... to your .env file and restart Expo.');
+      return;
+    }
+
+    const client = clientMap.get(String(inv.client_id));
+    const recipient = testEmail.trim() || (client ? pickString(client, ['email_1', 'email_2']) : '');
+    if (!recipient) {
+      Alert.alert('No Email Address', 'Add an email on the client or enter a test email at the top.');
+      return;
+    }
+
+    const invId = String(inv.id);
+    setSendingId(invId);
+    try {
+      const [{ data: items }, { data: prof }] = await Promise.all([
+        supabase.from('invoice_items').select('*').eq('invoice_id', invId),
+        session?.user.id
+          ? supabase.from('company_profiles').select('*').eq('user_id', session.user.id).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      const bizName = prof?.company_name || 'Tekton Field Services';
+      const bizContact = [prof?.phone, prof?.email, prof?.address].filter(Boolean).join(' â€¢ ');
+      const logoHtml = prof?.logo_url
+        ? `<img src="${prof.logo_url}" alt="${bizName}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;margin-bottom:8px;" />`
+        : '';
+
+      const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Valued Client';
+      const rowsHtml = (items ?? [])
+        .map((it) => `<tr><td style="padding:6px;border-bottom:1px solid #eee;">${it.description}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">${it.quantity} x $${Number(it.unit_price).toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${Number(it.line_total).toFixed(2)}</td></tr>`)
+        .join('');
+
+      const html = `
+        <div style="font-family:sans-serif;max-width:600px;margin:auto;color:#1e293b;">
+          ${logoHtml}
+          <h2 style="color:#0f172a;margin:0;">${bizName}</h2>
+          ${bizContact ? `<p style="margin:2px 0 8px 0;color:#64748b;font-size:13px;">${bizContact}</p>` : ''}
+          <p style="margin-top:4px;color:#f97316;font-weight:bold;">Invoice #${inv.invoice_number} â€¢ Bill Date: ${inv.bill_date || ''}</p>
+          <p><strong>Bill To:</strong> ${clientName}<br/><strong>Service Address:</strong> ${inv.service_address || 'N/A'}</p>
+          <table style="width:100%;border-collapse:collapse;margin:16px 0;">
+            <thead><tr style="background:#f8fafc;"><th style="padding:6px;text-align:left;">Description</th><th style="padding:6px;text-align:right;">Rate</th><th style="padding:6px;text-align:right;">Total</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <p style="text-align:right;font-size:18px;"><strong>Total Due: $${Number(inv.total_amount || 0).toFixed(2)}</strong></p>
+          <p style="color:#64748b;font-size:12px;">Status: ${inv.is_paid ? 'PAID' : 'UNPAID'} â€¢ Thank you for your business!</p>
+        </div>`;
+
+      const res = await fetch(['https://api.' + 'resend.com', 'emails'].join('/'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: `${bizName} <onboarding@resend.dev>`,
+          to: [recipient],
+          subject: `${bizName} - Invoice #${inv.invoice_number} ($${Number(inv.total_amount || 0).toFixed(2)})`,
+          html,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Resend API error');
+      Alert.alert('Invoice Emailed', `Sent Invoice #${inv.invoice_number} to ${recipient}`);
+    } catch (err) { Alert.alert('Email Failed', errorMessage(err)); }
+    finally { setSendingId(null); }
+  }
+
+  return (
+    <Screen refreshing={invoices.loading} onRefresh={() => { void invoices.refresh(); void clients.refresh(); }}>
+      <View style={styles.header}>
+        <ThemedText type="subtitle">Invoices</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {invoices.rows.length} total â€¢ {formatMoney(total)}
+        </ThemedText>
+      </View>
+
+      <Card>
+        <ThemedText type="small" themeColor="textSecondary">Unpaid Balance</ThemedText>
+        <ThemedText type="smallBold">{unpaid.length} invoices â€¢ {formatMoney(unpaidTotal)}</ThemedText>
+        <TextField label="Resend Test Email Override (optional)" autoCapitalize="none" keyboardType="email-address" placeholder="your-resend-email@example.com" value={testEmail} onChangeText={setTestEmail} />
+      </Card>
+
+      {invoices.error ? <EmptyState title="Could not load invoices" detail={invoices.error} /> : null}
+      {!invoices.error && !invoices.loading && invoices.rows.length === 0 ? (
+        <EmptyState title="No invoices yet" detail="Complete a Work Order and tap Generate Invoice." />
+      ) : null}
+
+      {invoices.rows.map((inv) => {
+        const invId = String(inv.id);
+        const paid = Boolean(inv.is_paid);
+        const client = clientMap.get(String(inv.client_id));
+        const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Client';
+        const isOpen = expandedId === invId;
+
+        return (
+          <Card key={invId}>
+            <View style={styles.rowTop}>
+              <ThemedText type="smallBold">INV #{String(inv.invoice_number ?? '')} - {clientName}</ThemedText>
+              <Badge label={paid ? 'Paid' : 'Unpaid'} tone={paid ? 'success' : 'warning'} />
+            </View>
+            <ThemedText type="smallBold">{formatMoney(Number(inv.total_amount) || 0)}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Billed: {pickString(inv, ['bill_date']) || 'N/A'} {paid && inv.paid_date ? `â€¢ Paid: ${inv.paid_date}` : ''}
+            </ThemedText>
+            {pickString(inv, ['service_address']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(inv, ['service_address'])}</ThemedText> : null}
+
+            <View style={styles.btnGrid}>
+              <Pressable style={styles.actionBtn} onPress={() => void toggleExpand(invId)}>
+                <ThemedText type="smallBold">{isOpen ? 'Hide Items' : 'View Items'}</ThemedText>
+              </Pressable>
+
+              <Pressable
+                style={[styles.actionBtn, !paid && styles.primaryBtn]}
+                disabled={togglingId === invId}
+                onPress={() => void togglePaid(inv)}>
+                <ThemedText type="smallBold" style={!paid ? styles.primaryBtnText : undefined}>
+                  {togglingId === invId ? 'Updating...' : paid ? 'Mark Unpaid' : 'Mark Paid'}
+                </ThemedText>
+              </Pressable>
+
+              <Pressable
+                style={[styles.actionBtn, styles.primaryBtn]}
+                disabled={sendingId === invId}
+                onPress={() => void emailInvoice(inv)}>
+                <ThemedText type="smallBold" style={styles.primaryBtnText}>
+                  {sendingId === invId ? 'Sending...' : 'Email Invoice'}
+                </ThemedText>
+              </Pressable>
+
+              <Pressable style={[styles.actionBtn, styles.dangerBtn]} onPress={() => confirmDelete(inv)}>
+                <ThemedText type="smallBold" style={styles.dangerBtnText}>Delete</ThemedText>
+              </Pressable>
+            </View>
+
+            {isOpen ? (
+              <View style={styles.itemsBox}>
+                {loadingItems ? <ThemedText type="small">Loading items...</ThemedText> : null}
+                {!loadingItems && lineItems.length === 0 ? <ThemedText type="small" themeColor="textSecondary">No line items recorded.</ThemedText> : null}
+                {lineItems.map((it, idx) => (
+                  <View key={String(it.id ?? idx)} style={styles.itemLine}>
+                    <ThemedText type="small">{pickString(it, ['description'])} ({String(it.quantity)}x)</ThemedText>
+                    <ThemedText type="smallBold">{formatMoney(Number(it.line_total) || 0)}</ThemedText>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { gap: 4 },
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  btnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+  actionBtn: {
+    width: '48%',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtn: { backgroundColor: '#F97316', borderColor: '#F97316' },
+  primaryBtnText: { color: '#FFFFFF' },
+  dangerBtn: { borderColor: '#FCA5A5' },
+  dangerBtnText: { color: '#DC2626' },
+  itemsBox: { borderTopWidth: 1, borderColor: '#E2E8F0', paddingTop: 8, marginTop: 6, gap: 4 },
+  itemLine: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\work-orders.tsx ===
+
+import { useState } from 'react';
+import { Alert, Image, Pressable, StyleSheet, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import * as Calendar from 'expo-calendar';
+
+import { SignaturePad } from '@/components/signature-pad';
+import { ThemedText } from '@/components/themed-text';
+import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components/ui';
+import { useSession } from '@/context/session';
+import { useSupabaseList } from '@/hooks/use-supabase-list';
+import { useUserRole } from '@/hooks/use-user-role';
+import { supabase } from '../../../lib/supabase';
+import { errorMessage, pickString, type Row } from '@/utils/format';
+
+export default function WorkOrdersScreen() {
+  const { session } = useSession();
+  const { isTech, ownerUserId } = useUserRole();
+  const companyUserId = ownerUserId ?? session?.user.id;
+
+  const workOrders = useSupabaseList('work_orders');
+  const clients = useSupabaseList('clients');
+  const technicians = useSupabaseList('technicians');
+  const timeEntries = useSupabaseList('time_entries');
+
+  const [showNew, setShowNew] = useState(false);
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientId, setClientId] = useState<string | null>(null);
+  const [techId, setTechId] = useState<string | null>(null);
+  const [address, setAddress] = useState('');
+  const [desc, setDesc] = useState('');
+  const [schedDate, setSchedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [savingNew, setSavingNew] = useState(false);
+
+  const [clockingId, setClockingId] = useState<string | null>(null);
+  const [reportWoId, setReportWoId] = useState<string | null>(null);
+  const [jobDate, setJobDate] = useState(new Date().toISOString().slice(0, 10));
+  const [hoursWorked, setHoursWorked] = useState('');
+  const [actualSupplies, setActualSupplies] = useState('');
+  const [workPerformed, setWorkPerformed] = useState('');
+  const [photoUris, setPhotoUris] = useState<string[]>([]);
+  const [signatureSvg, setSignatureSvg] = useState<string | null>(null);
+  const [savingReport, setSavingReport] = useState(false);
+  const [invoicingId, setInvoicingId] = useState<string | null>(null);
+  const [openWoId, setOpenWoId] = useState<string | null>(null);
+  const [woItems, setWoItems] = useState<Row[]>([]);
+  const [woReport, setWoReport] = useState<Row | null>(null);
+  const [editingWoId, setEditingWoId] = useState<string | null>(null);
+  const [editAddress, setEditAddress] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
+  const techMap = new Map(technicians.rows.map((t) => [String(t.id), t]));
+  async function pickPhoto(useCamera: boolean) {
+    const perm = useCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) { Alert.alert('Permission Needed', 'Allow camera/photo access to attach job photos.'); return; }
+    const res = useCamera
+      ? await ImagePicker.launchCameraAsync({ quality: 0.4, allowsEditing: false })
+      : await ImagePicker.launchImageLibraryAsync({ quality: 0.4, allowsMultipleSelection: true });
+    if (!res.canceled && res.assets) {
+      setPhotoUris((prev) => [...prev, ...res.assets.map((a) => a.uri)]);
+    }
+  }
+
+  async function uploadAssets(woId: string) {
+    const uid = companyUserId ?? 'anon';
+    const uploadedPhotos: string[] = [];
+    for (let i = 0; i < photoUris.length; i++) {
+      const resp = await fetch(photoUris[i]);
+      const blob = await resp.blob();
+      const path = `${uid}/${woId}/photo_${Date.now()}_${i}.jpg`;
+      const { error } = await supabase.storage.from('job-assets').upload(path, blob, { contentType: 'image/jpeg' });
+      if (!error) {
+        const { data } = supabase.storage.from('job-assets').getPublicUrl(path);
+        uploadedPhotos.push(data.publicUrl);
+      }
+    }
+    let sigUrl: string | null = null;
+    if (signatureSvg) {
+      const sigPath = `${uid}/${woId}/sig_${Date.now()}.svg`;
+      const { error } = await supabase.storage.from('job-assets').upload(sigPath, signatureSvg, { contentType: 'image/svg+xml' });
+      if (!error) {
+        sigUrl = supabase.storage.from('job-assets').getPublicUrl(sigPath).data.publicUrl;
+      }
+    }
+    return { uploadedPhotos, sigUrl };
+  }
+
+  async function getGps() {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== 'granted') throw new Error('Location permission is required to clock in/out.');
+    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  }
+  async function addToCalendar(wo: Row, clientName: string) {
+    try {
+      const { status } = await Calendar.requestCalendarPermissions();
+      if (status !== 'granted') {
+        Alert.alert('Permission Needed', 'Allow calendar access to add scheduled jobs.');
+        return;
+      }
+      const cals = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
+      const writable = cals.find((c) => c.allowsModifications) ?? cals[0];
+      if (!writable) throw new Error('No writable calendar found on this device.');
+
+      const dateStr = pickString(wo, ['scheduled_date']) || new Date().toISOString().slice(0, 10);
+      const startDate = new Date(`${dateStr}T08:00:00`);
+      const endDate = new Date(`${dateStr}T10:00:00`);
+
+      await writable.createEvent({
+        title: `WO #${wo.work_order_number ?? ''} - ${clientName}`,
+        startDate,
+        endDate,
+        location: pickString(wo, ['service_address']) || undefined,
+        notes: pickString(wo, ['description']) || undefined,
+      });
+      Alert.alert('Added to Calendar', `Scheduled on ${dateStr} (8:00 AM â€“ 10:00 AM).`);
+    } catch (err) {
+      Alert.alert('Calendar Error', errorMessage(err));
+    }
+  }
+
+
+
+  async function handleClockIn(wo: Row) {
+    const woId = String(wo.id);
+    setClockingId(woId);
+    try {
+      const gps = await getGps();
+      const { error } = await supabase.from('time_entries').insert({
+        user_id: companyUserId,
+        work_order_id: woId,
+        technician_id: wo.technician_id || null,
+        clock_in_at: new Date().toISOString(),
+        clock_in_lat: gps.lat,
+        clock_in_lng: gps.lng,
+      });
+      if (error) throw error;
+      await timeEntries.refresh();
+      Alert.alert('Clocked In', `GPS recorded (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)})`);
+    } catch (err) { Alert.alert('Clock In Error', errorMessage(err)); }
+    finally { setClockingId(null); }
+  }
+
+  async function handleClockOut(wo: Row, activeEntry: Row) {
+    const woId = String(wo.id);
+    setClockingId(woId);
+    try {
+      const gps = await getGps();
+      const now = new Date();
+      const start = new Date(String(activeEntry.clock_in_at));
+      const hrs = Math.max(0.01, Math.round(((now.getTime() - start.getTime()) / 3600000) * 100) / 100);
+      const { error } = await supabase.from('time_entries').update({
+        clock_out_at: now.toISOString(),
+        clock_out_lat: gps.lat,
+        clock_out_lng: gps.lng,
+        total_hours: hrs,
+      }).eq('id', String(activeEntry.id));
+      if (error) throw error;
+      await timeEntries.refresh();
+      Alert.alert('Clocked Out', `Logged ${hrs} hrs at (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)})`);
+    } catch (err) { Alert.alert('Clock Out Error', errorMessage(err)); }
+    finally { setClockingId(null); }
+  }
+  function startEditWo(wo: Row) {
+    setEditingWoId(String(wo.id));
+    setEditAddress(pickString(wo, ['service_address']));
+    setEditDesc(pickString(wo, ['description']));
+    setEditDate(pickString(wo, ['scheduled_date']));
+  }
+
+  async function saveEditWo(woId: string) {
+    setSavingEdit(true);
+    try {
+      const { error } = await supabase.from('work_orders').update({
+        service_address: editAddress.trim() || null,
+        description: editDesc.trim() || null,
+        scheduled_date: editDate.trim() || null,
+      }).eq('id', woId);
+      if (error) throw error;
+      setEditingWoId(null);
+      await workOrders.refresh();
+    } catch (err) { Alert.alert('Save Failed', errorMessage(err)); }
+    finally { setSavingEdit(false); }
+  }
+
+  async function toggleWoDetails(woId: string) {
+    if (openWoId === woId) { setOpenWoId(null); return; }
+    setOpenWoId(woId);
+    void technicians.refresh();
+    const [itemsRes, repRes] = await Promise.all([
+      supabase.from('work_order_items').select('*').eq('work_order_id', woId),
+      supabase.from('job_reports').select('*').eq('work_order_id', woId),
+    ]);
+    const reps = (repRes.data ?? []) as Row[];
+    setWoItems((itemsRes.data ?? []) as Row[]);
+    setWoReport(reps.length > 0 ? reps[reps.length - 1] : null);
+  }
+
+  async function onCreateWo() {
+    if (!clientId || !desc.trim()) { Alert.alert('Missing Info', 'Select a client and enter a description.'); return; }
+    setSavingNew(true);
+    try {
+      const { error } = await supabase.from('work_orders').insert({
+        user_id: companyUserId,
+        client_id: clientId,
+        technician_id: techId,
+        service_address: address.trim() || null,
+        description: desc.trim(),
+        scheduled_date: schedDate || null,
+        is_complete: false,
+      });
+      if (error) throw error;
+      setShowNew(false); setDesc(''); setClientId(null); setTechId(null); setClientSearch('');
+      await workOrders.refresh();
+    } catch (err) { Alert.alert('Error', errorMessage(err)); }
+    finally { setSavingNew(false); }
+  }
+
+  async function assignTech(woId: string, tId: string) {
+    await supabase.from('work_orders').update({ technician_id: tId }).eq('id', woId);
+    await workOrders.refresh();
+  }
+
+  async function submitReport(wo: Row) {
+    if (!workPerformed.trim()) { Alert.alert('Missing Notes', 'Describe the work performed.'); return; }
+    setSavingReport(true);
+    try {
+      const woId = String(wo.id);
+      const { uploadedPhotos, sigUrl } = await uploadAssets(woId);
+      const { error: repErr } = await supabase.from('job_reports').insert({
+        user_id: companyUserId,
+        work_order_id: woId,
+        technician_id: wo.technician_id || null,
+        job_date: jobDate || new Date().toISOString().slice(0, 10),
+        hours_worked: Number(hoursWorked) || 0,
+        actual_supplies_cost: Number(actualSupplies) || 0,
+        work_performed: workPerformed.trim(),
+        photo_urls: uploadedPhotos,
+        customer_signature_url: sigUrl,
+      });
+      if (repErr) throw repErr;
+      await supabase.from('work_orders').update({ is_complete: true }).eq('id', woId);
+      setReportWoId(null); setHoursWorked(''); setActualSupplies(''); setWorkPerformed('');
+      setPhotoUris([]); setSignatureSvg(null);
+      await workOrders.refresh();
+      Alert.alert('Job Completed', `Work Order #${wo.work_order_number} marked complete!`);
+    } catch (err) { Alert.alert('Report Error', errorMessage(err)); }
+    finally { setSavingReport(false); }
+  }
+
+  async function generateInvoice(wo: Row) {
+    const woId = String(wo.id);
+    setInvoicingId(woId);
+    try {
+      const [{ data: reps, error: repFetchErr }, { data: prof }] = await Promise.all([
+        supabase.from('job_reports').select('*').eq('work_order_id', woId),
+        companyUserId
+          ? supabase.from('company_profiles').select('default_billable_rate').eq('user_id', companyUserId).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      if (repFetchErr) throw repFetchErr;
+      const rep = reps && reps.length > 0 ? reps[reps.length - 1] : null;
+      const tech = wo.technician_id ? techMap.get(String(wo.technician_id)) : null;
+      const fallbackRate = Number(prof?.default_billable_rate) || 95;
+      const rate = Number(tech?.billable_rate) || fallbackRate;
+      const hours = Number(rep?.hours_worked) || 0;
+      const supplies = Number(rep?.actual_supplies_cost) || 0;
+      const laborCost = hours * rate;
+      const total = laborCost + supplies;
+      const today = new Date().toISOString().slice(0, 10);
+
+      const { data: inv, error: invErr } = await supabase.from('invoices').insert({
+        user_id: companyUserId,
+        work_order_id: woId,
+        client_id: wo.client_id,
+        service_address: wo.service_address,
+        job_date: rep?.job_date || wo.scheduled_date || today,
+        bill_date: today,
+        supplies_cost: supplies,
+        labor_cost: laborCost,
+        total_amount: total,
+        is_paid: false,
+      }).select().single();
+      if (invErr) throw invErr;
+
+      const itemsToInsert = [];
+      if (hours > 0) itemsToInsert.push({ invoice_id: inv.id, item_type: 'Labor', description: rep?.work_performed || wo.description || 'Field Labor', quantity: hours, unit_price: rate, line_total: laborCost });
+      if (supplies > 0) itemsToInsert.push({ invoice_id: inv.id, item_type: 'Material', description: 'Actual Supplies / Materials', quantity: 1, unit_price: supplies, line_total: supplies });
+      if (itemsToInsert.length > 0) await supabase.from('invoice_items').insert(itemsToInsert);
+
+      Alert.alert('Invoice Generated', `Invoice #${inv.invoice_number} created for $${total.toFixed(2)}!`);
+    } catch (err) { Alert.alert('Invoice Error', errorMessage(err)); }
+    finally { setInvoicingId(null); }
+  }
+  return (
+    <Screen refreshing={workOrders.loading} onRefresh={() => { void workOrders.refresh(); void clients.refresh(); void technicians.refresh(); void timeEntries.refresh(); }}>
+      <View style={styles.header}>
+        <ThemedText type="subtitle">{isTech ? 'My Assigned Jobs' : 'Work Orders'}</ThemedText>
+        {!isTech ? (
+          <Button label={showNew ? 'Cancel' : '+ New Work Order'} variant={showNew ? 'ghost' : 'primary'} onPress={() => { if (!showNew) { void clients.refresh(); void technicians.refresh(); } setShowNew((v) => !v); }} />
+        ) : null}
+      </View>
+
+      {!isTech && showNew ? (
+        <Card>
+          <TextField label="Search Client" placeholder="Type name, business, or address..." value={clientSearch} onChangeText={setClientSearch} />
+          <View style={styles.chipRow}>
+            {clients.rows
+              .filter((c) => {
+                const id = String(c.id);
+                if (clientId === id) return true;
+                const q = clientSearch.trim().toLowerCase();
+                if (!q) return false;
+                return [pickString(c, ['business_name']), pickString(c, ['contact_name']), pickString(c, ['address_1'])].join(' ').toLowerCase().includes(q);
+              })
+              .slice(0, 8)
+              .map((c) => {
+                const id = String(c.id);
+                const active = clientId === id;
+                return (
+                  <Pressable key={id} onPress={() => { setClientId(id); setAddress([pickString(c, ['address_1']), pickString(c, ['address_2'])].filter(Boolean).join(', ')); }} style={[styles.chip, active && styles.chipActive]}>
+                    <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{pickString(c, ['business_name']) || pickString(c, ['contact_name']) || 'Client'}</ThemedText>
+                  </Pressable>
+                );
+              })}
+          </View>
+          <TextField label="Service Address" value={address} onChangeText={setAddress} />
+          <TextField label="Description" placeholder="Scope of work" value={desc} onChangeText={setDesc} />
+          <TextField label="Scheduled Date (YYYY-MM-DD)" value={schedDate} onChangeText={setSchedDate} />
+          <Button label="Save Work Order" loading={savingNew} onPress={() => void onCreateWo()} />
+        </Card>
+      ) : null}
+
+      {workOrders.error ? <EmptyState title="Could not load work orders" detail={workOrders.error} /> : null}
+      {!workOrders.error && !workOrders.loading && workOrders.rows.length === 0 ? (
+        <EmptyState title="No work orders yet" detail={isTech ? 'No jobs assigned to you yet.' : 'Convert an estimate or create one above.'} />
+      ) : null}
+
+      {workOrders.rows.map((wo) => {
+        const woId = String(wo.id);
+        const client = clientMap.get(String(wo.client_id));
+        const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Client';
+        const tech = wo.technician_id ? techMap.get(String(wo.technician_id)) : null;
+        const done = Boolean(wo.is_complete);
+        const woLogs = timeEntries.rows.filter((te) => String(te.work_order_id) === woId);
+        const activePunch = woLogs.find((te) => !te.clock_out_at);
+        const loggedHrs = woLogs.reduce((sum, te) => sum + (Number(te.total_hours) || 0), 0);
+        const savedPhotos = Array.isArray(woReport?.photo_urls) ? (woReport.photo_urls as string[]) : [];
+
+        return (
+          <Card key={woId}>
+            <View style={styles.rowTop}>
+              <ThemedText type="smallBold">WO #{String(wo.work_order_number ?? '')} - {clientName}</ThemedText>
+              <Badge label={done ? 'Completed' : activePunch ? 'Clocked In' : 'Open'} tone={done ? 'neutral' : 'warning'} />
+            </View>
+            {pickString(wo, ['description']) ? <ThemedText type="small">{pickString(wo, ['description'])}</ThemedText> : null}
+            {pickString(wo, ['service_address']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(wo, ['service_address'])}</ThemedText> : null}
+            <ThemedText type="small" themeColor="textSecondary">Tech: {tech ? pickString(tech, ['name']) : 'Unassigned'} {loggedHrs > 0 ? `â€¢ ${loggedHrs.toFixed(2)} hrs logged` : ''}</ThemedText>
+
+            {!isTech && !done && technicians.rows.length > 0 ? (
+              <View style={styles.chipRow}>
+                {technicians.rows.map((t) => {
+                  const tId = String(t.id);
+                  const active = String(wo.technician_id) === tId;
+                  return (
+                    <Pressable key={tId} onPress={() => void assignTech(woId, tId)} style={[styles.chip, active && styles.chipActive]}>
+                      <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{pickString(t, ['name'])}</ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {!done ? (
+              <Button label={activePunch ? 'Clock Out (GPS)' : 'Clock In (GPS)'} variant={activePunch ? 'primary' : 'ghost'} loading={clockingId === woId} onPress={() => void (activePunch ? handleClockOut(wo, activePunch) : handleClockIn(wo))} />
+            ) : null}
+
+            <Button label={openWoId === woId ? 'Hide Details' : 'View Details'} variant="ghost" onPress={() => void toggleWoDetails(woId)} />
+            {!done ? (
+  <Button label="Add to Calendar" variant="ghost" onPress={() => void addToCalendar(wo, clientName)} />
+) : null}
+
+            {openWoId === woId ? (
+              <View style={styles.reportBox}>
+                <ThemedText type="small" themeColor="textSecondary">Scheduled: {pickString(wo, ['scheduled_date']) || 'Unscheduled'}</ThemedText>
+                {woLogs.map((te, idx) => (
+                  <ThemedText key={String(te.id ?? idx)} type="small" themeColor="textSecondary">
+                    GPS Log: {te.total_hours ? `${te.total_hours} hrs` : 'In Progress'} ({Number(te.clock_in_lat || 0).toFixed(4)}, {Number(te.clock_in_lng || 0).toFixed(4)})
+                  </ThemedText>
+                ))}
+                {woItems.map((it, i) => (
+                  <ThemedText key={String(it.id ?? i)} type="small">â€¢ {pickString(it, ['description'])} ({String(it.quantity)}x) = ${Number(it.line_total || 0).toFixed(2)}</ThemedText>
+                ))}
+                {woReport ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Report ({pickString(woReport, ['job_date'])}): {String(woReport.hours_worked ?? 0)} hrs â€¢ ${Number(woReport.actual_supplies_cost || 0).toFixed(2)} supplies â€” {pickString(woReport, ['work_performed'])} {woReport.customer_signature_url ? '(Signed âœ“)' : ''}
+                  </ThemedText>
+                ) : null}
+                {savedPhotos.length > 0 ? (
+                  <View style={styles.thumbRow}>
+                    {savedPhotos.map((uri, i) => <Image key={i} source={{ uri }} style={styles.thumb} />)}
+                  </View>
+                ) : null}
+                {!isTech && editingWoId !== woId ? (
+                  <Button label="Edit Work Order" variant="ghost" onPress={() => startEditWo(wo)} />
+                ) : null}
+                {!isTech && editingWoId === woId ? (
+                  <View style={styles.reportBox}>
+                    <TextField label="Service Address" value={editAddress} onChangeText={setEditAddress} />
+                    <TextField label="Description" value={editDesc} onChangeText={setEditDesc} />
+                    <TextField label="Scheduled Date (YYYY-MM-DD)" value={editDate} onChangeText={setEditDate} />
+                    <Button label="Save Changes" loading={savingEdit} onPress={() => void saveEditWo(woId)} />
+                    <Button label="Cancel" variant="ghost" onPress={() => setEditingWoId(null)} />
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            {!done && reportWoId !== woId ? (
+              <Button label="Complete Job Report" onPress={() => { setReportWoId(woId); setWorkPerformed(pickString(wo, ['description'])); setPhotoUris([]); setSignatureSvg(null); if (loggedHrs > 0) setHoursWorked(loggedHrs.toFixed(2)); }} />
+            ) : null}
+
+            {reportWoId === woId ? (
+              <View style={styles.reportBox}>
+                <TextField label="Job Date (YYYY-MM-DD)" value={jobDate} onChangeText={setJobDate} />
+                <TextField label="Hours Worked" keyboardType="decimal-pad" placeholder="2.5" value={hoursWorked} onChangeText={setHoursWorked} />
+                <TextField label="Actual Supplies Cost ($)" keyboardType="decimal-pad" placeholder="45.00" value={actualSupplies} onChangeText={setActualSupplies} />
+                <TextField label="Work Performed" placeholder="Notes on completed work" value={workPerformed} onChangeText={setWorkPerformed} />
+
+                <ThemedText type="smallBold">Job Photos ({photoUris.length})</ThemedText>
+                <View style={styles.chipRow}>
+                  <Button label="Take Photo" variant="ghost" onPress={() => void pickPhoto(true)} />
+                  <Button label="From Gallery" variant="ghost" onPress={() => void pickPhoto(false)} />
+                </View>
+                {photoUris.length > 0 ? (
+                  <View style={styles.thumbRow}>
+                    {photoUris.map((uri, i) => <Image key={i} source={{ uri }} style={styles.thumb} />)}
+                  </View>
+                ) : null}
+
+                <SignaturePad onChangeSvg={setSignatureSvg} />
+
+                <Button label="Submit Job Report" loading={savingReport} onPress={() => void submitReport(wo)} />
+                <Button label="Cancel" variant="ghost" onPress={() => setReportWoId(null)} />
+              </View>
+            ) : null}
+
+            {done && !isTech ? (
+              <Button label="Generate Invoice" loading={invoicingId === woId} onPress={() => void generateInvoice(wo)} />
+            ) : null}
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { gap: 12 },
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 4 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#CBD5E1' },
+  chipActive: { backgroundColor: '#F97316', borderColor: '#F97316' },
+  chipTextActive: { color: '#FFFFFF' },
+  reportBox: { borderTopWidth: 1, borderColor: '#E2E8F0', paddingTop: 8, marginTop: 4, gap: 6 },
+  thumbRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 4 },
+  thumb: { width: 64, height: 64, borderRadius: 8, backgroundColor: '#E2E8F0' },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\(tabs)\_layout.tsx ===
+
+import { NativeTabs } from 'expo-router/native-tabs';
+import { Tabs } from 'expo-router';
+import { Platform } from 'react-native';
+
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useUserRole } from '@/hooks/use-user-role';
+import { SymbolView } from 'expo-symbols';
+
+const allTabs = [
+  {
+    name: 'index',
+    title: 'Summary',
+    sf: { default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' },
+    md: { default: 'dashboard', selected: 'dashboard' },
+    techAllowed: true,
+  },
+  {
+    name: 'estimates',
+    title: 'Estimates',
+    sf: { default: 'doc.text', selected: 'doc.text.fill' },
+    md: { default: 'request_quote', selected: 'request_quote' },
+    techAllowed: false,
+  },
+  {
+    name: 'work-orders',
+    title: 'Work Orders',
+    sf: { default: 'wrench.and.screwdriver', selected: 'wrench.and.screwdriver.fill' },
+    md: { default: 'construction', selected: 'construction' },
+    techAllowed: true,
+  },
+  {
+    name: 'invoices',
+    title: 'Invoices',
+    sf: { default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' },
+    md: { default: 'receipt_long', selected: 'receipt_long' },
+    techAllowed: false,
+  },
+  {
+    name: 'directory',
+    title: 'Directory',
+    sf: { default: 'person.2', selected: 'person.2.fill' },
+    md: { default: 'groups', selected: 'groups' },
+    techAllowed: false,
+  },
+] as const;
+
+export default function TabLayout() {
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+  const { isTech } = useUserRole();
+
+  const visibleTabs = isTech ? allTabs.filter((t) => t.techAllowed) : allTabs;
+
+  if (Platform.OS === 'web') {
+    return (
+      <Tabs
+        screenOptions={{
+          headerShadowVisible: false,
+          tabBarActiveTintColor: colors.accent,
+          tabBarInactiveTintColor: colors.textSecondary,
+          tabBarStyle: { backgroundColor: colors.background },
+          headerStyle: { backgroundColor: colors.background },
+          headerTintColor: colors.text,
+          tabBarHideOnKeyboard: true,
+        }}>
+        {visibleTabs.map((tab) => (
+          <Tabs.Screen
+            key={tab.name}
+            name={tab.name}
+            options={{
+              title: tab.title,
+              tabBarIcon: ({ color }) => (
+                <SymbolView
+                  tintColor={color}
+                  name={{ ios: 'house.fill', android: tab.md.default, web: tab.md.default }}
+                  size={22}
+                />
+              ),
+            }}
+          />
+        ))}
+      </Tabs>
+    );
+  }
+
+  return (
+    <NativeTabs
+      backgroundColor={colors.background}
+      indicatorColor={colors.backgroundElement}
+      labelStyle={{ selected: { color: colors.text } }}>
+      {visibleTabs.map((tab) => (
+        <NativeTabs.Trigger key={tab.name} name={tab.name}>
+          <NativeTabs.Trigger.Label>{tab.title}</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon sf={tab.sf} md={tab.md} />
+        </NativeTabs.Trigger>
+      ))}
+    </NativeTabs>
+  );
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\login.tsx ===
+
+import { useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Button, Card, TextField } from '@/components/ui';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { Spacing } from '@/constants/theme';
+import { errorMessage } from '@/utils/format';
+import { supabase } from '../../lib/supabase';
+
+type Mode = 'login' | 'signup';
+
+export default function LoginScreen() {
+  const [mode, setMode] = useState<Mode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
+
+  async function onSubmit() {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setIsError(true);
+      setMessage('Enter your email and password.');
+      return;
+    }
+
+    setSubmitting(true);
+    setMessage(null);
+
+    try {
+      if (mode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password,
+        });
+        if (error) {
+          throw error;
+        }
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: trimmedEmail,
+        password,
+      });
+      if (error) {
+        throw error;
+      }
+      if (!data.session) {
+        setIsError(false);
+        setMessage('Account created. Check your email to confirm, then sign in.');
+        setMode('login');
+      }
+    } catch (error) {
+      setIsError(true);
+      setMessage(errorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.safe}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.keyboard}>
+          <View style={styles.header}>
+            <ThemedText type="subtitle">Tekton</ThemedText>
+            <ThemedText themeColor="textSecondary">
+              {mode === 'login'
+                ? 'Sign in to manage estimates, work, and invoices.'
+                : 'Create an account to start tracking jobs.'}
+            </ThemedText>
+          </View>
+
+          <Card>
+            <View style={styles.modeRow}>
+              <ModeTab label="Login" selected={mode === 'login'} onPress={() => setMode('login')} />
+              <ModeTab
+                label="Sign Up"
+                selected={mode === 'signup'}
+                onPress={() => setMode('signup')}
+              />
+            </View>
+
+            <TextField
+              label="Email"
+              autoCapitalize="none"
+              autoComplete="email"
+              keyboardType="email-address"
+              placeholder="you@shop.com"
+              value={email}
+              onChangeText={setEmail}
+            />
+            <TextField
+              label="Password"
+              autoCapitalize="none"
+              autoComplete={mode === 'login' ? 'password' : 'new-password'}
+              placeholder="At least 6 characters"
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+            />
+
+            {message ? (
+              <ThemedText type="small" themeColor={isError ? 'danger' : 'success'}>
+                {message}
+              </ThemedText>
+            ) : null}
+
+            <Button
+              label={mode === 'login' ? 'Sign In' : 'Create Account'}
+              loading={submitting}
+              onPress={() => {
+                void onSubmit();
+              }}
+            />
+          </Card>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+function ModeTab({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={[styles.modeTab, selected && styles.modeTabSelected]}>
+      <ThemedText type="smallBold" themeColor={selected ? 'text' : 'textSecondary'}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  safe: {
+    flex: 1,
+  },
+  keyboard: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: Spacing.three,
+    gap: Spacing.four,
+  },
+  header: {
+    gap: Spacing.two,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginBottom: Spacing.one,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+  modeTabSelected: {
+    backgroundColor: 'rgba(32, 138, 239, 0.12)',
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\app\_layout.tsx ===
+
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { useColorScheme } from 'react-native';
+
+import { SessionProvider, useSession } from '@/context/session';
+
+SplashScreen.preventAutoHideAsync();
+
+export default function RootLayout() {
+  const colorScheme = useColorScheme();
+
+  return (
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <SessionProvider>
+        <SplashScreenController />
+        <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+        <RootNavigator />
+      </SessionProvider>
+    </ThemeProvider>
+  );
+}
+
+function SplashScreenController() {
+  const { isLoading } = useSession();
+
+  useEffect(() => {
+    if (!isLoading) {
+      SplashScreen.hideAsync();
+    }
+  }, [isLoading]);
+
+  return null;
+}
+
+function RootNavigator() {
+  const { session } = useSession();
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={!!session}>
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+      <Stack.Protected guard={!session}>
+        <Stack.Screen name="login" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\ui\collapsible.tsx ===
+
+import { SymbolView } from 'expo-symbols';
+import { PropsWithChildren, useState } from 'react';
+import { Pressable, StyleSheet } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
+
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+
+export function Collapsible({ children, title }: PropsWithChildren & { title: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const theme = useTheme();
+
+  return (
+    <ThemedView>
+      <Pressable
+        style={({ pressed }) => [styles.heading, pressed && styles.pressedHeading]}
+        onPress={() => setIsOpen((value) => !value)}>
+        <ThemedView type="backgroundElement" style={styles.button}>
+          <SymbolView
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={14}
+            weight="bold"
+            tintColor={theme.text}
+            style={{ transform: [{ rotate: isOpen ? '-90deg' : '90deg' }] }}
+          />
+        </ThemedView>
+
+        <ThemedText type="small">{title}</ThemedText>
+      </Pressable>
+      {isOpen && (
+        <Animated.View entering={FadeIn.duration(200)}>
+          <ThemedView type="backgroundElement" style={styles.content}>
+            {children}
+          </ThemedView>
+        </Animated.View>
+      )}
+    </ThemedView>
+  );
+}
+
+const styles = StyleSheet.create({
+  heading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  pressedHeading: {
+    opacity: 0.7,
+  },
+  button: {
+    width: Spacing.four,
+    height: Spacing.four,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  content: {
+    marginTop: Spacing.three,
+    borderRadius: Spacing.three,
+    marginLeft: Spacing.four,
+    padding: Spacing.four,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\animated-icon.tsx ===
+
+import { Image } from 'expo-image';
+import * as SplashScreen from 'expo-splash-screen';
+import { useState } from 'react';
+import { Dimensions, StyleSheet, View } from 'react-native';
+import Animated, { Easing, Keyframe } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+
+const INITIAL_SCALE_FACTOR = Dimensions.get('screen').height / 90;
+const DURATION = 600;
+
+export function AnimatedSplashOverlay() {
+  const [animate, setAnimate] = useState(false);
+  const [visible, setVisible] = useState(true);
+
+  if (!visible) return null;
+
+  const splashKeyframe = new Keyframe({
+    0: {
+      transform: [{ scale: 1 }],
+      opacity: 1,
+    },
+    20: {
+      opacity: 1,
+    },
+    70: {
+      opacity: 0,
+      easing: Easing.elastic(0.7),
+    },
+    100: {
+      opacity: 0,
+      transform: [{ scale: 1 }],
+      easing: Easing.elastic(0.7),
+    },
+  });
+
+  const image = <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />;
+
+  return animate ? (
+    <Animated.View
+      entering={splashKeyframe.duration(DURATION).withCallback((finished) => {
+        'worklet';
+        if (finished) {
+          scheduleOnRN(setVisible, false);
+        }
+      })}
+      style={styles.splashOverlay}>
+      {image}
+    </Animated.View>
+  ) : (
+    <View
+      onLayout={() => {
+        SplashScreen.hideAsync().finally(() => {
+          setAnimate(true);
+        });
+      }}
+      style={styles.splashOverlay}>
+      {image}
+    </View>
+  );
+}
+
+const keyframe = new Keyframe({
+  0: {
+    transform: [{ scale: INITIAL_SCALE_FACTOR }],
+  },
+  100: {
+    transform: [{ scale: 1 }],
+    easing: Easing.elastic(0.7),
+  },
+});
+
+const logoKeyframe = new Keyframe({
+  0: {
+    transform: [{ scale: 1.3 }],
+    opacity: 0,
+  },
+  40: {
+    transform: [{ scale: 1.3 }],
+    opacity: 0,
+    easing: Easing.elastic(0.7),
+  },
+  100: {
+    opacity: 1,
+    transform: [{ scale: 1 }],
+    easing: Easing.elastic(0.7),
+  },
+});
+
+const glowKeyframe = new Keyframe({
+  0: {
+    transform: [{ rotateZ: '0deg' }],
+  },
+  100: {
+    transform: [{ rotateZ: '7200deg' }],
+  },
+});
+
+export function AnimatedIcon() {
+  return (
+    <View style={styles.iconContainer}>
+      <Animated.View entering={glowKeyframe.duration(60 * 1000 * 4)} style={styles.glow}>
+        <Image style={styles.glow} source={require('@/assets/images/logo-glow.png')} />
+      </Animated.View>
+
+      <Animated.View entering={keyframe.duration(DURATION)} style={styles.background} />
+      <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
+        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  imageContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  glow: {
+    width: 201,
+    height: 201,
+    position: 'absolute',
+  },
+  iconContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 128,
+    height: 128,
+    zIndex: 100,
+  },
+  image: {
+    width: 76,
+    height: 71,
+  },
+  background: {
+    borderRadius: 40,
+    experimental_backgroundImage: `linear-gradient(180deg, #3C9FFE, #0274DF)`,
+    width: 128,
+    height: 128,
+    position: 'absolute',
+  },
+  splashOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#208AEF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1000,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\animated-icon.web.tsx ===
+
+import { Image } from 'expo-image';
+import { StyleSheet, View } from 'react-native';
+import Animated, { Keyframe, Easing } from 'react-native-reanimated';
+
+import classes from './animated-icon.module.css';
+const DURATION = 300;
+
+export function AnimatedSplashOverlay() {
+  return null;
+}
+
+const keyframe = new Keyframe({
+  0: {
+    transform: [{ scale: 0 }],
+  },
+  60: {
+    transform: [{ scale: 1.2 }],
+    easing: Easing.elastic(1.2),
+  },
+  100: {
+    transform: [{ scale: 1 }],
+    easing: Easing.elastic(1.2),
+  },
+});
+
+const logoKeyframe = new Keyframe({
+  0: {
+    opacity: 0,
+  },
+  60: {
+    transform: [{ scale: 1.2 }],
+    opacity: 0,
+    easing: Easing.elastic(1.2),
+  },
+  100: {
+    transform: [{ scale: 1 }],
+    opacity: 1,
+    easing: Easing.elastic(1.2),
+  },
+});
+
+const glowKeyframe = new Keyframe({
+  0: {
+    transform: [{ rotateZ: '-180deg' }, { scale: 0.8 }],
+    opacity: 0,
+  },
+  [DURATION / 1000]: {
+    transform: [{ rotateZ: '0deg' }, { scale: 1 }],
+    opacity: 1,
+    easing: Easing.elastic(0.7),
+  },
+  100: {
+    transform: [{ rotateZ: '7200deg' }],
+  },
+});
+
+export function AnimatedIcon() {
+  return (
+    <View style={styles.iconContainer}>
+      <Animated.View entering={glowKeyframe.duration(60 * 1000 * 4)} style={styles.glow}>
+        <Image style={styles.glow} source={require('@/assets/images/logo-glow.png')} />
+      </Animated.View>
+
+      <Animated.View style={styles.background} entering={keyframe.duration(DURATION)}>
+        <div className={classes.expoLogoBackground} />
+      </Animated.View>
+
+      <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
+        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    alignItems: 'center',
+    width: '100%',
+    zIndex: 1000,
+    position: 'absolute',
+    top: 128 / 2 + 138,
+  },
+  imageContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  glow: {
+    width: 201,
+    height: 201,
+    position: 'absolute',
+  },
+  iconContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 128,
+    height: 128,
+  },
+  image: {
+    position: 'absolute',
+    width: 76,
+    height: 71,
+  },
+  background: {
+    width: 128,
+    height: 128,
+    position: 'absolute',
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\app-tabs.tsx ===
+
+import { NativeTabs } from 'expo-router/native-tabs';
+import { useColorScheme } from 'react-native';
+
+import { Colors } from '@/constants/theme';
+
+export default function AppTabs() {
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+
+  return (
+    <NativeTabs
+      backgroundColor={colors.background}
+      indicatorColor={colors.backgroundElement}
+      labelStyle={{ selected: { color: colors.text } }}>
+      <NativeTabs.Trigger name="index">
+        <NativeTabs.Trigger.Label>Summary</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="square.grid.2x2.fill" md="dashboard" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="estimates">
+        <NativeTabs.Trigger.Label>Estimates</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="doc.text.fill" md="request_quote" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="work-orders">
+        <NativeTabs.Trigger.Label>Work Orders</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="wrench.and.screwdriver.fill" md="construction" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="invoices">
+        <NativeTabs.Trigger.Label>Invoices</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="dollarsign.circle.fill" md="receipt_long" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="directory">
+        <NativeTabs.Trigger.Label>Directory</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="person.2.fill" md="groups" />
+      </NativeTabs.Trigger>
+    </NativeTabs>
+  );
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\app-tabs.web.tsx ===
+
+import {
+  Tabs,
+  TabList,
+  TabTrigger,
+  TabSlot,
+  TabTriggerSlotProps,
+  TabListProps,
+} from 'expo-router/ui';
+import { SymbolView } from 'expo-symbols';
+import type { ComponentProps } from 'react';
+import { Pressable, useColorScheme, View, StyleSheet } from 'react-native';
+
+import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+
+import { ExternalLink } from './external-link';
+import { ThemedText } from './themed-text';
+import { ThemedView } from './themed-view';
+
+export default function AppTabs() {
+  return (
+    <Tabs>
+      <TabSlot style={{ height: '100%' }} />
+      <TabList asChild>
+        <CustomTabList>
+          <TabTrigger name="summary" href="/(tabs)/index" asChild>
+            <TabButton>Summary</TabButton>
+          </TabTrigger>
+          <TabTrigger name="estimates" href="/estimates" asChild>
+            <TabButton>Estimates</TabButton>
+          </TabTrigger>
+          <TabTrigger name="work-orders" href="/work-orders" asChild>
+            <TabButton>Work Orders</TabButton>
+          </TabTrigger>
+          <TabTrigger name="invoices" href="/invoices" asChild>
+            <TabButton>Invoices</TabButton>
+          </TabTrigger>
+          <TabTrigger name="directory" href="/directory" asChild>
+            <TabButton>Directory</TabButton>
+          </TabTrigger>
+        </CustomTabList>
+      </TabList>
+    </Tabs>
+  );
+}
+
+type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & Pick<ComponentProps<typeof Pressable>, 'ref'>;
+
+export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
+  return (
+    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+      <ThemedView
+        type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
+        style={styles.tabButtonView}>
+        <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
+          {children}
+        </ThemedText>
+      </ThemedView>
+    </Pressable>
+  );
+}
+
+export function CustomTabList(props: TabListProps) {
+  const scheme = useColorScheme();
+  const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
+
+  return (
+    <View {...props} style={styles.tabListContainer}>
+      <ThemedView type="backgroundElement" style={styles.innerContainer}>
+        <ThemedText type="smallBold" style={styles.brandText}>
+          Expo Starter
+        </ThemedText>
+
+        {props.children}
+
+        <ExternalLink href="https://docs.expo.dev" asChild>
+          <Pressable style={styles.externalPressable}>
+            <ThemedText type="link">Docs</ThemedText>
+            <SymbolView
+              tintColor={colors.text}
+              name={{ ios: 'arrow.up.right.square', web: 'link' }}
+              size={12}
+            />
+          </Pressable>
+        </ExternalLink>
+      </ThemedView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  tabListContainer: {
+    position: 'absolute',
+    width: '100%',
+    padding: Spacing.three,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  innerContainer: {
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.five,
+    borderRadius: Spacing.five,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexGrow: 1,
+    gap: Spacing.two,
+    maxWidth: MaxContentWidth,
+  },
+  brandText: {
+    marginRight: 'auto',
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  tabButtonView: {
+    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.three,
+  },
+  externalPressable: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: Spacing.one,
+    marginLeft: Spacing.three,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\external-link.tsx ===
+
+import { Href, Link } from 'expo-router';
+import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
+import { type ComponentProps } from 'react';
+
+type Props = Omit<ComponentProps<typeof Link>, 'href'> & { href: Href & string };
+
+export function ExternalLink({ href, ...rest }: Props) {
+  return (
+    <Link
+      target="_blank"
+      {...rest}
+      href={href}
+      onPress={async (event) => {
+        if (process.env.EXPO_OS !== 'web') {
+          // Prevent the default behavior of linking to the default browser on native.
+          event.preventDefault();
+          // Open the link in an in-app browser.
+          await openBrowserAsync(href, {
+            presentationStyle: WebBrowserPresentationStyle.AUTOMATIC,
+          });
+        }
+      }}
+    />
+  );
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\hint-row.tsx ===
+
+import type { ReactNode } from 'react';
+import { View, StyleSheet } from 'react-native';
+
+import { ThemedText } from './themed-text';
+import { ThemedView } from './themed-view';
+
+import { Spacing } from '@/constants/theme';
+
+type HintRowProps = {
+  title?: string;
+  hint?: ReactNode;
+};
+
+export function HintRow({ title = 'Try editing', hint = 'app/index.tsx' }: HintRowProps) {
+  return (
+    <View style={styles.stepRow}>
+      <ThemedText type="small">{title}</ThemedText>
+      <ThemedView type="backgroundSelected" style={styles.codeSnippet}>
+        <ThemedText themeColor="textSecondary">{hint}</ThemedText>
+      </ThemedView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stepRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  codeSnippet: {
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.half,
+    paddingHorizontal: Spacing.two,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\signature-pad.tsx ===
+
+import { useRef, useState } from 'react';
+import { PanResponder, StyleSheet, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+
+import { ThemedText } from '@/components/themed-text';
+import { Button } from '@/components/ui';
+
+export function SignaturePad({
+  onChangeSvg,
+}: {
+  onChangeSvg: (svgMarkup: string | null) => void;
+}) {
+  const [paths, setPaths] = useState<string[]>([]);
+  const pathsRef = useRef<string[]>([]);
+  const currentPath = useRef('');
+
+  function emitSvg(allPaths: string[]) {
+    if (allPaths.length === 0) {
+      onChangeSvg(null);
+      return;
+    }
+    const dList = allPaths
+      .map((d) => `<path d="${d}" stroke="#0f172a" stroke-width="2.5" fill="none" stroke-linecap="round"/>`)
+      .join('');
+    onChangeSvg(`<svg xmlns="http://w3.org" width="320" height="140" viewBox="0 0 320 140">${dList}</svg>`);
+  }
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        const { locationX, locationY } = evt.nativeEvent;
+        currentPath.current = `M${locationX.toFixed(1)},${locationY.toFixed(1)}`;
+        pathsRef.current = [...pathsRef.current, currentPath.current];
+        setPaths([...pathsRef.current]);
+      },
+      onPanResponderMove: (evt) => {
+        const { locationX, locationY } = evt.nativeEvent;
+        currentPath.current += ` L${locationX.toFixed(1)},${locationY.toFixed(1)}`;
+        pathsRef.current = [...pathsRef.current.slice(0, -1), currentPath.current];
+        setPaths([...pathsRef.current]);
+      },
+      onPanResponderRelease: () => {
+        emitSvg(pathsRef.current);
+      },
+    }),
+  ).current;
+
+  function clear() {
+    currentPath.current = '';
+    pathsRef.current = [];
+    setPaths([]);
+    onChangeSvg(null);
+  }
+
+  return (
+    <View style={styles.wrap}>
+      <ThemedText type="smallBold">Customer Signature (Sign with Finger)</ThemedText>
+      <View style={styles.box} {...panResponder.panHandlers}>
+        <Svg height="140" width="100%">
+          {paths.map((d, i) => (
+            <Path key={i} d={d} stroke="#0f172a" strokeWidth={2.5} fill="none" strokeLinecap="round" />
+          ))}
+        </Svg>
+      </View>
+      {paths.length > 0 ? <Button label="Clear Signature" variant="ghost" onPress={clear} /> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { gap: 6, marginTop: 4 },
+  box: {
+    height: 140,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#94A3B8',
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\themed-text.tsx ===
+
+import { Platform, StyleSheet, Text, type TextProps } from 'react-native';
+
+import { Fonts, ThemeColor } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+
+export type ThemedTextProps = TextProps & {
+  type?: 'default' | 'title' | 'small' | 'smallBold' | 'subtitle' | 'link' | 'linkPrimary' | 'code';
+  themeColor?: ThemeColor;
+};
+
+export function ThemedText({ style, type = 'default', themeColor, ...rest }: ThemedTextProps) {
+  const theme = useTheme();
+
+  return <Text style={[{ color: theme[themeColor ?? 'text'] }, styles[type], style]} {...rest} />;
+}
+
+const styles = StyleSheet.create({
+  small: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: 500,
+  },
+  smallBold: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: 700,
+  },
+  default: {
+    fontSize: 16,
+    lineHeight: 24,
+    fontWeight: 500,
+  },
+  title: {
+    fontSize: 48,
+    fontWeight: 600,
+    lineHeight: 52,
+  },
+  subtitle: {
+    fontSize: 32,
+    lineHeight: 44,
+    fontWeight: 600,
+  },
+  link: {
+    lineHeight: 30,
+    fontSize: 14,
+  },
+  linkPrimary: {
+    lineHeight: 30,
+    fontSize: 14,
+    color: '#3c87f7',
+  },
+  code: {
+    fontFamily: Fonts.mono,
+    fontWeight: Platform.select({ android: 700 }) ?? 500,
+    fontSize: 12,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\themed-view.tsx ===
+
+import { View, type ViewProps } from 'react-native';
+
+import { ThemeColor } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+
+export type ThemedViewProps = ViewProps & {
+  lightColor?: string;
+  darkColor?: string;
+  type?: ThemeColor;
+};
+
+export function ThemedView({ style, lightColor, darkColor, type, ...otherProps }: ThemedViewProps) {
+  const theme = useTheme();
+
+  return <View style={[{ backgroundColor: theme[type ?? 'background'] }, style]} {...otherProps} />;
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\ui.tsx ===
+
+import { type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputProps,
+  type ViewStyle,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+
+type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
+
+export function Button({
+  label,
+  onPress,
+  variant = 'primary',
+  disabled,
+  loading,
+}: {
+  label: string;
+  onPress: () => void;
+  variant?: ButtonVariant;
+  disabled?: boolean;
+  loading?: boolean;
+}) {
+  const theme = useTheme();
+  const backgroundColor =
+    variant === 'primary'
+      ? theme.accent
+      : variant === 'danger'
+        ? theme.danger
+        : variant === 'secondary'
+          ? theme.backgroundElement
+          : 'transparent';
+  const color = variant === 'secondary' || variant === 'ghost' ? theme.text : '#ffffff';
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled || loading}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.button,
+        { backgroundColor, opacity: disabled || loading ? 0.55 : pressed ? 0.8 : 1 },
+      ]}>
+      {loading ? (
+        <ActivityIndicator color={color} />
+      ) : (
+        <ThemedText type="smallBold" style={{ color }}>
+          {label}
+        </ThemedText>
+      )}
+    </Pressable>
+  );
+}
+
+export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
+  return (
+    <ThemedView type="backgroundElement" style={[styles.card, style]}>
+      {children}
+    </ThemedView>
+  );
+}
+
+export function TextField({
+  label,
+  ...props
+}: TextInputProps & {
+  label: string;
+}) {
+  const theme = useTheme();
+
+  return (
+    <View style={styles.field}>
+      <ThemedText type="smallBold" themeColor="textSecondary">
+        {label}
+      </ThemedText>
+      <TextInput
+        placeholderTextColor={theme.textSecondary}
+        {...props}
+        style={[
+          styles.input,
+          {
+            color: theme.text,
+            backgroundColor: theme.background,
+            borderColor: theme.backgroundSelected,
+          },
+          props.style,
+        ]}
+      />
+    </View>
+  );
+}
+
+export function Badge({
+  label,
+  tone = 'neutral',
+}: {
+  label: string;
+  tone?: 'neutral' | 'success' | 'warning';
+}) {
+  const theme = useTheme();
+  const color = tone === 'success' ? theme.success : tone === 'warning' ? theme.warning : theme.textSecondary;
+
+  return (
+    <View style={[styles.badge, { backgroundColor: theme.backgroundSelected }]}>
+      <ThemedText type="smallBold" style={{ color }}>
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
+export function EmptyState({ title, detail }: { title: string; detail: string }) {
+  return (
+    <Card>
+      <ThemedText type="smallBold">{title}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {detail}
+      </ThemedText>
+    </Card>
+  );
+}
+
+export function Screen({
+  children,
+  refreshing,
+  onRefresh,
+  paddedBottom = true,
+}: {
+  children: ReactNode;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  paddedBottom?: boolean;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      style={[styles.screen, { backgroundColor: theme.background }]}
+      contentContainerStyle={[
+        styles.screenContent,
+        { paddingBottom: paddedBottom ? insets.bottom + Spacing.five : Spacing.four },
+      ]}
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl refreshing={Boolean(refreshing)} onRefresh={onRefresh} tintColor={theme.accent} />
+        ) : undefined
+      }>
+      {children}
+    </ScrollView>
+  );
+}
+
+export function SegmentedControl({
+  options,
+  value,
+  onChange,
+}: {
+  options: { label: string; value: string }[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const theme = useTheme();
+
+  return (
+    <ThemedView type="backgroundElement" style={styles.segment}>
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            onPress={() => onChange(option.value)}
+            style={[
+              styles.segmentItem,
+              selected && { backgroundColor: theme.backgroundSelected },
+            ]}>
+            <ThemedText type="smallBold" themeColor={selected ? 'text' : 'textSecondary'}>
+              {option.label}
+            </ThemedText>
+          </Pressable>
+        );
+      })}
+    </ThemedView>
+  );
+}
+
+const styles = StyleSheet.create({
+  button: {
+    minHeight: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.three,
+  },
+  card: {
+    borderRadius: 16,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  field: {
+    gap: Spacing.one,
+  },
+  input: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    fontSize: 16,
+  },
+  badge: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.half,
+  },
+  screen: {
+    flex: 1,
+  },
+  screenContent: {
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  segment: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    padding: Spacing.one,
+    gap: Spacing.one,
+  },
+  segmentItem: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\components\web-badge.tsx ===
+
+import { version } from 'expo/package.json';
+import { Image } from 'expo-image';
+import { useColorScheme, StyleSheet } from 'react-native';
+
+import { ThemedText } from './themed-text';
+import { ThemedView } from './themed-view';
+
+import { Spacing } from '@/constants/theme';
+
+export function WebBadge() {
+  const scheme = useColorScheme();
+
+  return (
+    <ThemedView style={styles.container}>
+      <ThemedText type="code" themeColor="textSecondary" style={styles.versionText}>
+        v{version}
+      </ThemedText>
+      <Image
+        source={
+          scheme === 'dark'
+            ? require('@/assets/images/expo-badge-white.png')
+            : require('@/assets/images/expo-badge.png')
+        }
+        style={styles.badgeImage}
+      />
+    </ThemedView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    padding: Spacing.five,
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  versionText: {
+    textAlign: 'center',
+  },
+  badgeImage: {
+    width: 123,
+    aspectRatio: 123 / 24,
+  },
+});
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\constants\theme.ts ===
+
+/**
+ * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
+ * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
+ */
+
+import '@/global.css';
+
+import { Platform } from 'react-native';
+
+export const Colors = {
+  light: {
+    text: '#000000',
+    background: '#ffffff',
+    backgroundElement: '#F0F0F3',
+    backgroundSelected: '#E0E1E6',
+    textSecondary: '#60646C',
+    accent: '#208AEF',
+    success: '#1F7A45',
+    warning: '#B45309',
+    danger: '#C62828',
+  },
+  dark: {
+    text: '#ffffff',
+    background: '#000000',
+    backgroundElement: '#212225',
+    backgroundSelected: '#2E3135',
+    textSecondary: '#B0B4BA',
+    accent: '#4BA3F5',
+    success: '#3DDC84',
+    warning: '#F0A202',
+    danger: '#FF6B6B',
+  },
+} as const;
+
+export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
+
+export const Fonts = Platform.select({
+  ios: {
+    /** iOS `UIFontDescriptorSystemDesignDefault` */
+    sans: 'system-ui',
+    /** iOS `UIFontDescriptorSystemDesignSerif` */
+    serif: 'ui-serif',
+    /** iOS `UIFontDescriptorSystemDesignRounded` */
+    rounded: 'ui-rounded',
+    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
+    mono: 'ui-monospace',
+  },
+  default: {
+    sans: 'normal',
+    serif: 'serif',
+    rounded: 'normal',
+    mono: 'monospace',
+  },
+  web: {
+    sans: 'var(--font-display)',
+    serif: 'var(--font-serif)',
+    rounded: 'var(--font-rounded)',
+    mono: 'var(--font-mono)',
+  },
+});
+
+export const Spacing = {
+  half: 2,
+  one: 4,
+  two: 8,
+  three: 16,
+  four: 24,
+  five: 32,
+  six: 64,
+} as const;
+
+export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
+export const MaxContentWidth = 800;
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\context\session.tsx ===
+
+import type { Session } from '@supabase/supabase-js';
+import { createContext, use, useEffect, useState, type PropsWithChildren } from 'react';
+
+import { supabase } from '../../lib/supabase';
+
+type AuthContextValue = {
+  session: Session | null;
+  isLoading: boolean;
+  signOut: () => Promise<void>;
+};
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function useSession() {
+  const value = use(AuthContext);
+  if (!value) {
+    throw new Error('useSession must be used within a SessionProvider');
+  }
+  return value;
+}
+
+export function SessionProvider({ children }: PropsWithChildren) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setIsLoading(false);
+    });
+
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+
+    return () => {
+      data.subscription.unsubscribe();
+    };
+  }, []);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        isLoading,
+        signOut: async () => {
+          await supabase.auth.signOut();
+        },
+      }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\hooks\use-color-scheme.ts ===
+
+export { useColorScheme } from 'react-native';
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\hooks\use-color-scheme.web.ts ===
+
+import { useSyncExternalStore } from 'react';
+import { Appearance } from 'react-native';
+
+function subscribe(onStoreChange: () => void) {
+  const subscription = Appearance.addChangeListener(onStoreChange);
+  return () => subscription.remove();
+}
+
+export function useColorScheme() {
+  // Match the server's fallback during hydration before reading the browser's color scheme.
+  return useSyncExternalStore(subscribe, Appearance.getColorScheme, () => 'light');
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\hooks\use-supabase-list.ts ===
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { supabase } from '../../lib/supabase';
+import { errorMessage, type Row } from '@/utils/format';
+
+export function useSupabaseList(table: string) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const ordered = await supabase.from(table).select('*').order('created_at', { ascending: false });
+    const result = ordered.error
+      ? await supabase.from(table).select('*')
+      : ordered;
+
+    if (result.error) {
+      setRows([]);
+      setError(errorMessage(result.error));
+    } else {
+      setRows((result.data ?? []) as Row[]);
+    }
+    setLoading(false);
+  }, [table]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { rows, loading, error, refresh };
+}
+
+export async function insertRow(table: string, payload: Row, userId?: string) {
+  const withUser = userId ? { ...payload, user_id: userId } : payload;
+  const first = await supabase.from(table).insert(withUser).select().maybeSingle();
+
+  if (first.error && userId && /user_id/i.test(first.error.message)) {
+    return supabase.from(table).insert(payload).select().maybeSingle();
+  }
+
+  return first;
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\hooks\use-theme.ts ===
+
+/**
+ * Learn more about light and dark modes:
+ * https://docs.expo.dev/guides/color-schemes/
+ */
+
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+
+export function useTheme() {
+  const scheme = useColorScheme();
+  const theme = scheme === 'dark' ? 'dark' : 'light';
+
+  return Colors[theme];
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\hooks\use-user-role.ts ===
+
+import { useEffect, useState } from 'react';
+import { useSession } from '@/context/session';
+import { supabase } from '../../lib/supabase';
+
+export type UserRoleInfo = {
+  loading: boolean;
+  isTech: boolean;
+  ownerUserId: string | null;
+  technicianId: string | null;
+  techName: string | null;
+};
+
+export function useUserRole(): UserRoleInfo {
+  const { session } = useSession();
+  const [state, setState] = useState<UserRoleInfo>({
+    loading: true,
+    isTech: false,
+    ownerUserId: null,
+    technicianId: null,
+    techName: null,
+  });
+
+  useEffect(() => {
+    let active = true;
+    async function checkRole() {
+      const uid = session?.user.id;
+      if (!uid) {
+        if (active) setState({ loading: false, isTech: false, ownerUserId: null, technicianId: null, techName: null });
+        return;
+      }
+      const { data } = await supabase
+        .from('technicians')
+        .select('id, user_id, name')
+        .eq('auth_user_id', uid)
+        .eq('active', true)
+        .maybeSingle();
+
+      if (!active) return;
+      if (data && data.user_id !== uid) {
+        setState({
+          loading: false,
+          isTech: true,
+          ownerUserId: String(data.user_id),
+          technicianId: String(data.id),
+          techName: data.name ?? null,
+        });
+      } else {
+        setState({
+          loading: false,
+          isTech: false,
+          ownerUserId: uid,
+          technicianId: data ? String(data.id) : null,
+          techName: data?.name ?? null,
+        });
+      }
+    }
+    void checkRole();
+    return () => { active = false; };
+  }, [session?.user.id]);
+
+  return state;
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\src\utils\format.ts ===
+
+export type Row = Record<string, unknown>;
+
+export function asString(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+export function asNumber(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Number(value.replace(/[^0-9.-]/g, ''));
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
+}
+
+export function pickString(row: Row, keys: string[]): string {
+  for (const key of keys) {
+    const value = asString(row[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return '';
+}
+
+export function pickAmount(row: Row): number {
+  return asNumber(row.amount ?? row.total ?? row.total_amount ?? row.grand_total ?? row.balance);
+}
+
+export function rowTitle(row: Row, fallback: string): string {
+  return (
+    pickString(row, [
+      'title',
+      'name',
+      'number',
+      'invoice_number',
+      'estimate_number',
+      'work_order_number',
+      'wo_number',
+      'description',
+    ]) || fallback
+  );
+}
+
+export function isPaidInvoice(row: Row): boolean {
+  const status = pickString(row, ['status', 'payment_status']).toLowerCase();
+  if (['paid', 'complete', 'completed'].includes(status)) {
+    return true;
+  }
+  return row.paid === true || Boolean(row.paid_at);
+}
+
+export function isActiveWorkOrder(row: Row): boolean {
+  const status = pickString(row, ['status']).toLowerCase();
+  if (!status) {
+    return true;
+  }
+  return !['completed', 'complete', 'done', 'cancelled', 'canceled', 'closed', 'archived'].includes(
+    status,
+  );
+}
+
+export function formatMoney(value: number): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(
+    Number.isFinite(value) ? value : 0,
+  );
+}
+
+export function formatDate(value: unknown): string {
+  const raw = asString(value);
+  if (!raw) {
+    return '';
+  }
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    return raw;
+  }
+  return date.toLocaleDateString();
+}
+
+export function errorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return 'Something went wrong. Please try again.';
+}
+
+=== FILE: C:\Users\JoshuaHarris\Desktop\tekton\lib\supabase.ts ===
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createClient } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
+
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+
+const isBrowser = typeof window !== 'undefined';
+
+const storage =
+  Platform.OS === 'web'
+    ? {
+        getItem: (key: string) => Promise.resolve(isBrowser ? window.localStorage.getItem(key) : null),
+        setItem: (key: string, value: string) => {
+          if (isBrowser) window.localStorage.setItem(key, value);
+          return Promise.resolve();
+        },
+        removeItem: (key: string) => {
+          if (isBrowser) window.localStorage.removeItem(key);
+          return Promise.resolve();
+        },
+      }
+    : AsyncStorage;
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storage,
+    autoRefreshToken: isBrowser || Platform.OS !== 'web',
+    persistSession: isBrowser || Platform.OS !== 'web',
+    detectSessionInUrl: false,
+  },
+});
