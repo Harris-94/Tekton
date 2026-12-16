@@ -408,13 +408,14 @@ export default function WorkOrdersScreen() {
       const total = laborCost + supplies;
       const today = new Date().toISOString().slice(0, 10);
 
-      const { data: inv, error: invErr } = await supabase
+   const { data: inv, error: invErr } = await supabase
         .from('invoices')
         .insert({
           user_id: companyUserId,
           work_order_id: woId,
           client_id: wo.client_id,
           service_address: wo.service_address,
+          description: wo.description || null,
           job_date: rep?.job_date || wo.scheduled_date || today,
           bill_date: today,
           supplies_cost: supplies,
@@ -434,7 +435,7 @@ export default function WorkOrdersScreen() {
           description: rep?.work_performed || wo.description || 'Field Labor',
           quantity: hours,
           unit_price: rate,
-          line_total: laborCost,
+         
         });
       }
       if (supplies > 0) {
@@ -444,10 +445,13 @@ export default function WorkOrdersScreen() {
           description: 'Actual Supplies / Materials',
           quantity: 1,
           unit_price: supplies,
-          line_total: supplies,
+          
         });
       }
-      if (itemsToInsert.length > 0) await supabase.from('invoice_items').insert(itemsToInsert);
+     if (itemsToInsert.length > 0) {
+  const { error: itemErr } = await supabase.from('invoice_items').insert(itemsToInsert);
+  if (itemErr) throw itemErr;
+}
 
       await invoices.refresh();
       Alert.alert('Invoice Generated', `Invoice #${inv.invoice_number} created for $${total.toFixed(2)}!`);

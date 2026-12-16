@@ -16,6 +16,7 @@ export default function InvoicesScreen() {
 
   const invoices = useSupabaseList('invoices');
   const clients = useSupabaseList('clients');
+  const workOrders = useSupabaseList('work_orders');
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [lineItems, setLineItems] = useState<Row[]>([]);
@@ -23,8 +24,17 @@ export default function InvoicesScreen() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [testEmail, setTestEmail] = useState('');
+  const [itemizedBill, setItemizedBill] = useState(false);
 
   const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
+  const workOrderMap = new Map(workOrders.rows.map((wo) => [String(wo.id), wo]));
+
+  function getInvoiceDescription(inv: Row): string {
+    const direct = pickString(inv, ['description', 'notes']);
+    if (direct) return direct;
+    const wo = inv.work_order_id ? workOrderMap.get(String(inv.work_order_id)) : undefined;
+    return wo ? pickString(wo, ['description']) : '';
+  }
 
   const total = invoices.rows.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0);
   const unpaid = invoices.rows.filter((r) => !r.is_paid);
@@ -91,7 +101,7 @@ export default function InvoicesScreen() {
     const client = clientMap.get(String(inv.client_id));
     const recipient = testEmail.trim() || (client ? pickString(client, ['email_1', 'email_2']) : '');
     if (!recipient) {
-      Alert.alert('No Email Address', 'Add an email on the client or enter a test email at the top.');
+      Alert.alert('No Email Address', 'Add an email on the client or enter an email redirect at the top.');
       return;
     }
 
@@ -115,16 +125,29 @@ export default function InvoicesScreen() {
       const clientName = client
         ? pickString(client, ['business_name']) || pickString(client, ['contact_name'])
         : 'Valued Client';
-      const invDescription = pickString(inv, ['description', 'notes']);
+      const invDescription = getInvoiceDescription(inv);
+      const totalAmount = Number(inv.total_amount || 0);
+      const rawItems = items ?? [];
+      const isItemized = Boolean(itemizedBill);
 
-      const rowsHtml = (items ?? [])
+      const effectiveItems = isItemized
+        ? rawItems
+        : [
+            {
+              description: invDescription || 'Lump Sum Services',
+              quantity: 1,
+              unit_price: totalAmount,
+              line_total: totalAmount,
+            },
+          ];
+
+      const rowsHtml = effectiveItems
         .map(
           (it) =>
-            `<tr><td style="padding:6px;border-bottom:1px solid #eee;">${it.description ?? ''}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${Number(it.line_total || 0).toFixed(2)}</td></tr>`,
+            `<tr><td style="padding:6px;border-bottom:1px solid #eee;">${it.description ?? ''}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${Number(it.line_total ?? totalAmount).toFixed(2)}</td></tr>`,
         )
         .join('');
 
-      const totalAmount = Number(inv.total_amount || 0);
       const rawPayLink = String(prof?.payment_link || '').trim().replace(/\/+$/, '');
       const paymentUrl =
         !inv.is_paid && rawPayLink
@@ -170,10 +193,12 @@ export default function InvoicesScreen() {
             invoiceNumber: inv.invoice_number ?? '',
             billDate: formattedBillDate,
             isPaid: Boolean(inv.is_paid),
+            isItemized,
             clientName,
             serviceAddress: inv.service_address || '',
             description: invDescription,
-            items: items ?? [],
+            items: effectiveItems,
+            rawItems,
             totalAmount,
             paymentUrl,
           },
@@ -197,6 +222,7 @@ export default function InvoicesScreen() {
       onRefresh={() => {
         void invoices.refresh();
         void clients.refresh();
+        void workOrders.refresh();
       }}>
       <View style={styles.header}>
         <ThemedText type="subtitle">Invoices</ThemedText>
@@ -213,13 +239,30 @@ export default function InvoicesScreen() {
           {unpaid.length} invoices • {formatMoney(unpaidTotal)}
         </ThemedText>
         <TextField
-          label="Resend Test Email Override (optional)"
+          label="Email Redirect (optional)"
           autoCapitalize="none"
           keyboardType="email-address"
-          placeholder="your-resend-email@example.com"
+          placeholder="redirect-email@example.com"
           value={testEmail}
           onChangeText={setTestEmail}
         />
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleCopy}>
+            <ThemedText type="smallBold">Billing Format</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {itemizedBill
+                ? 'Itemized Bill: Line-item subtotals shown on PDF/email'
+                : 'Lump Sum Bill: Line-item subtotals hidden'}
+            </ThemedText>
+          </View>
+          <Pressable
+            onPress={() => setItemizedBill((v) => !v)}
+            style={[styles.toggleBtn, itemizedBill && styles.toggleBtnActive]}>
+            <ThemedText type="smallBold" style={itemizedBill ? styles.toggleBtnTextActive : undefined}>
+              {itemizedBill ? 'Itemized: ON' : 'Lump Sum: ON'}
+            </ThemedText>
+          </Pressable>
+        </View>
       </Card>
 
       {invoices.error ? <EmptyState title="Could not load invoices" detail={invoices.error} /> : null}
@@ -234,7 +277,7 @@ export default function InvoicesScreen() {
         const clientName = client
           ? pickString(client, ['business_name']) || pickString(client, ['contact_name'])
           : 'Client';
-        const invDescription = pickString(inv, ['description', 'notes']);
+        const invDescription = getInvoiceDescription(inv);
         const isOpen = expandedId === invId;
 
         return (
@@ -285,7 +328,6 @@ export default function InvoicesScreen() {
               </Pressable>
 
               <Pressable style={[styles.actionBtn, styles.dangerBtn]} onPress={() => confirmDelete(inv)}>
-              
                 <ThemedText type="smallBold" style={styles.dangerBtnText}>
                   Delete
                 </ThemedText>
@@ -320,6 +362,32 @@ export default function InvoicesScreen() {
 const styles = StyleSheet.create({
   header: { gap: 4 },
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  toggleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  toggleCopy: { flex: 1, gap: 2 },
+  toggleBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+  },
+  toggleBtnActive: {
+    backgroundColor: '#F97316',
+    borderColor: '#F97316',
+  },
+  toggleBtnTextActive: {
+    color: '#FFFFFF',
+  },
   btnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   actionBtn: {
     width: '48%',
