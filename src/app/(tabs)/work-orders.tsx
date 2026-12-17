@@ -1,9 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Calendar from 'expo-calendar';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useState } from 'react';
-import { Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { SignaturePad } from '@/components/signature-pad';
 import { ThemedText } from '@/components/themed-text';
@@ -11,21 +9,9 @@ import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components
 import { useSession } from '@/context/session';
 import { useSupabaseList } from '@/hooks/use-supabase-list';
 import { useUserRole } from '@/hooks/use-user-role';
+import { buildWorkOrderIcs, shareOrDownloadIcs } from '@/utils/ics';
 import { errorMessage, formatDateUS, formatTime12h, parseDateUS, pickString, type Row } from '@/utils/format';
 import { supabase } from '../../../lib/supabase';
-
-type DeviceCalendar = Awaited<ReturnType<typeof Calendar.getCalendarsAsync>>[number];
-
-const PREFERRED_CAL_KEY = 'tekton_preferred_calendar_id';
-
-const TIME_SLOTS = [
-  { label: '8:00 AM', value: '08:00' },
-  { label: '9:00 AM', value: '09:00' },
-  { label: '10:00 AM', value: '10:00' },
-  { label: '12:00 PM', value: '12:00' },
-  { label: '2:00 PM', value: '14:00' },
-  { label: '4:00 PM', value: '16:00' },
-];
 
 const DURATIONS = [
   { label: '1 hr', minutes: 60 },
@@ -47,6 +33,8 @@ export default function WorkOrdersScreen() {
 
   const todayUS = formatDateUS(new Date().toISOString().slice(0, 10));
 
+  const [techFilter, setTechFilter] = useState<string>('ALL');
+
   const [showNew, setShowNew] = useState(false);
   const [clientSearch, setClientSearch] = useState('');
   const [clientId, setClientId] = useState<string | null>(null);
@@ -54,12 +42,13 @@ export default function WorkOrdersScreen() {
   const [address, setAddress] = useState('');
   const [desc, setDesc] = useState('');
   const [schedDate, setSchedDate] = useState(todayUS);
-  const [schedTime, setSchedTime] = useState('09:00');
+  const [customStartTime, setCustomStartTime] = useState('9:00 AM');
   const [durationMins, setDurationMins] = useState(120);
   const [savingNew, setSavingNew] = useState(false);
 
   const [clockingId, setClockingId] = useState<string | null>(null);
   const [deletingWoId, setDeletingWoId] = useState<string | null>(null);
+  const [invitingWoId, setInvitingWoId] = useState<string | null>(null);
   const [reportWoId, setReportWoId] = useState<string | null>(null);
   const [jobDate, setJobDate] = useState(todayUS);
   const [hoursWorked, setHoursWorked] = useState('');
@@ -77,17 +66,21 @@ export default function WorkOrdersScreen() {
   const [editAddress, setEditAddress] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editDate, setEditDate] = useState('');
-  const [editTime, setEditTime] = useState('09:00');
+  const [editCustomTime, setEditCustomTime] = useState('9:00 AM');
   const [editDuration, setEditDuration] = useState(120);
   const [savingEdit, setSavingEdit] = useState(false);
-
-  const [calModalVisible, setCalModalVisible] = useState(false);
-  const [writableCals, setWritableCals] = useState<DeviceCalendar[]>([]);
-  const [pendingCalJob, setPendingCalJob] = useState<{ wo: Row; clientName: string } | null>(null);
 
   const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
   const techMap = new Map(technicians.rows.map((t) => [String(t.id), t]));
   const invoicedWoIds = new Set(invoices.rows.map((inv) => String(inv.work_order_id ?? '')).filter(Boolean));
+
+  const visibleWorkOrders = isTech
+    ? workOrders.rows
+    : workOrders.rows.filter((wo) => {
+        if (techFilter === 'ALL') return true;
+        if (techFilter === 'UNASSIGNED') return !wo.technician_id;
+        return String(wo.technician_id ?? '') === techFilter;
+      });
 
   async function pickPhoto(useCamera: boolean) {
     const perm = useCamera
@@ -136,64 +129,31 @@ export default function WorkOrdersScreen() {
     return { lat: pos.coords.latitude, lng: pos.coords.longitude };
   }
 
-  async function openCalendarPicker(wo: Row, clientName: string, forcePicker = false) {
+  async function handleSendCalendarInvite(wo: Row, clientName: string) {
+    const woId = String(wo.id);
+    setInvitingWoId(woId);
     try {
-      const { status } = await Calendar.requestCalendarPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission Needed', 'Allow calendar access to add scheduled jobs.');
-        return;
-      }
-      const cals = await Calendar.getCalendarsAsync(Calendar.EntityTypes.EVENT);
-      const allowed = cals.filter((c) => c.allowsModifications);
-      if (allowed.length === 0) {
-        throw new Error('No writable calendars found. Ensure Outlook calendar sync is enabled in your phone Settings -> Accounts.');
-      }
-
-      if (!forcePicker) {
-        const savedId = await AsyncStorage.getItem(PREFERRED_CAL_KEY);
-        const match = savedId ? allowed.find((c) => c.id === savedId) : null;
-        if (match) {
-          await insertCalendarEvent(match, wo, clientName);
-          return;
-        }
-      }
-
-      setWritableCals(allowed);
-      setPendingCalJob({ wo, clientName });
-      setCalModalVisible(true);
-    } catch (err) {
-      Alert.alert('Calendar Error', errorMessage(err));
-    }
-  }
-
-  async function insertCalendarEvent(cal: DeviceCalendar, wo: Row, clientName: string) {
-    try {
-      await AsyncStorage.setItem(PREFERRED_CAL_KEY, cal.id);
       const dateStr = pickString(wo, ['scheduled_date']) || new Date().toISOString().slice(0, 10);
-      const timeStr = pickString(wo, ['scheduled_time']) || '09:00';
+      const timeStr = pickString(wo, ['scheduled_time']) || '9:00 AM';
       const mins = Number(wo.duration_minutes) || 120;
 
-      const [hh, mm] = timeStr.split(':').map((n) => Number(n) || 0);
-      const [yyyy, mo, dd] = dateStr.split('-').map((n) => Number(n));
-      const startDate = new Date(yyyy, mo - 1, dd, hh, mm, 0);
-      const endDate = new Date(startDate.getTime() + mins * 60000);
-
-      await Calendar.createEventAsync(cal.id, {
-        title: `WO #${wo.work_order_number ?? ''} - ${clientName}`,
-        startDate,
-        endDate,
-        location: pickString(wo, ['service_address']) || undefined,
-        notes: pickString(wo, ['description']) || undefined,
+      const icsContent = buildWorkOrderIcs({
+        uid: woId,
+        workOrderNumber: wo.work_order_number as string | number | null,
+        clientName,
+        description: pickString(wo, ['description']),
+        serviceAddress: pickString(wo, ['service_address']),
+        scheduledDate: dateStr,
+        scheduledTime: timeStr,
+        durationMinutes: mins,
       });
 
-      setCalModalVisible(false);
-      setPendingCalJob(null);
-      Alert.alert(
-        'Added to Calendar',
-        `Added to "${cal.title}" (${cal.source?.name || cal.ownerAccount || 'Device'}) on ${formatDateUS(dateStr)} at ${formatTime12h(timeStr)}.`,
-      );
+      const fileName = `WO-${String(wo.work_order_number ?? woId.slice(0, 8))}.ics`;
+      await shareOrDownloadIcs(fileName, icsContent);
     } catch (err) {
-      Alert.alert('Calendar Error', errorMessage(err));
+      Alert.alert('Calendar Invite Error', errorMessage(err));
+    } finally {
+      setInvitingWoId(null);
     }
   }
 
@@ -248,11 +208,12 @@ export default function WorkOrdersScreen() {
   }
 
   function startEditWo(wo: Row) {
+    const existingTime = pickString(wo, ['scheduled_time']);
     setEditingWoId(String(wo.id));
     setEditAddress(pickString(wo, ['service_address']));
     setEditDesc(pickString(wo, ['description']));
     setEditDate(formatDateUS(wo.scheduled_date));
-    setEditTime(pickString(wo, ['scheduled_time']) || '09:00');
+    setEditCustomTime(existingTime ? formatTime12h(existingTime) : '9:00 AM');
     setEditDuration(Number(wo.duration_minutes) || 120);
   }
 
@@ -264,13 +225,14 @@ export default function WorkOrdersScreen() {
     }
     setSavingEdit(true);
     try {
+      const trimmedTime = editCustomTime.trim();
       const { error } = await supabase
         .from('work_orders')
         .update({
           service_address: editAddress.trim() || null,
           description: editDesc.trim() || null,
           scheduled_date: isoDate,
-          scheduled_time: editTime || null,
+          scheduled_time: trimmedTime || null,
           duration_minutes: editDuration,
         })
         .eq('id', woId);
@@ -312,6 +274,7 @@ export default function WorkOrdersScreen() {
     }
     setSavingNew(true);
     try {
+      const trimmedTime = customStartTime.trim() || '9:00 AM';
       const { error } = await supabase.from('work_orders').insert({
         user_id: companyUserId,
         client_id: clientId,
@@ -319,7 +282,7 @@ export default function WorkOrdersScreen() {
         service_address: address.trim() || null,
         description: desc.trim(),
         scheduled_date: isoDate,
-        scheduled_time: schedTime,
+        scheduled_time: trimmedTime,
         duration_minutes: durationMins,
         is_complete: false,
       });
@@ -329,6 +292,7 @@ export default function WorkOrdersScreen() {
       setClientId(null);
       setTechId(null);
       setClientSearch('');
+      setCustomStartTime('9:00 AM');
       await workOrders.refresh();
     } catch (err) {
       Alert.alert('Error', errorMessage(err));
@@ -549,6 +513,42 @@ export default function WorkOrdersScreen() {
         ) : null}
       </View>
 
+      {!isTech ? (
+        <View style={styles.filterBox}>
+          <ThemedText type="smallBold">Filter by Technician</ThemedText>
+          <View style={styles.chipRow}>
+            <Pressable
+              onPress={() => setTechFilter('ALL')}
+              style={[styles.chip, techFilter === 'ALL' && styles.chipActive]}>
+              <ThemedText type="smallBold" style={techFilter === 'ALL' ? styles.chipTextActive : undefined}>
+                All Techs
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => setTechFilter('UNASSIGNED')}
+              style={[styles.chip, techFilter === 'UNASSIGNED' && styles.chipActive]}>
+              <ThemedText type="smallBold" style={techFilter === 'UNASSIGNED' ? styles.chipTextActive : undefined}>
+                Unassigned
+              </ThemedText>
+            </Pressable>
+            {technicians.rows.map((t) => {
+              const tId = String(t.id);
+              const active = techFilter === tId;
+              return (
+                <Pressable
+                  key={tId}
+                  onPress={() => setTechFilter(tId)}
+                  style={[styles.chip, active && styles.chipActive]}>
+                  <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>
+                    {pickString(t, ['name']) || 'Tech'}
+                  </ThemedText>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
       {!isTech && showNew ? (
         <Card>
           <TextField label="Search Client" placeholder="Type name, business, or address..." value={clientSearch} onChangeText={setClientSearch} />
@@ -587,17 +587,18 @@ export default function WorkOrdersScreen() {
           <TextField label="Description" placeholder="Scope of work" value={desc} onChangeText={setDesc} />
           <TextField label="Scheduled Date (MM/DD/YYYY)" placeholder="12/15/2026" value={schedDate} onChangeText={setSchedDate} />
 
-          <ThemedText type="smallBold">Start Time</ThemedText>
+          <ThemedText type="smallBold">Custom Start Time</ThemedText>
           <View style={styles.chipRow}>
-            {TIME_SLOTS.map((slot) => {
-              const active = schedTime === slot.value;
-              return (
-                <Pressable key={slot.value} onPress={() => setSchedTime(slot.value)} style={[styles.chip, active && styles.chipActive]}>
-                  <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{slot.label}</ThemedText>
-                </Pressable>
-              );
-            })}
+            <Pressable style={[styles.chip, styles.chipActive]}>
+              <ThemedText type="smallBold" style={styles.chipTextActive}>Custom</ThemedText>
+            </Pressable>
           </View>
+          <TextField
+            label="Start Time"
+            placeholder="e.g. 9:30 AM or 13:15"
+            value={customStartTime}
+            onChangeText={setCustomStartTime}
+          />
 
           <ThemedText type="smallBold">Estimated Duration</ThemedText>
           <View style={styles.chipRow}>
@@ -616,11 +617,20 @@ export default function WorkOrdersScreen() {
       ) : null}
 
       {workOrders.error ? <EmptyState title="Could not load work orders" detail={workOrders.error} /> : null}
-      {!workOrders.error && !workOrders.loading && workOrders.rows.length === 0 ? (
-        <EmptyState title="No work orders yet" detail={isTech ? 'No jobs assigned to you yet.' : 'Convert an estimate or create one above.'} />
+      {!workOrders.error && !workOrders.loading && visibleWorkOrders.length === 0 ? (
+        <EmptyState
+          title="No work orders yet"
+          detail={
+            isTech
+              ? 'No jobs assigned to you yet.'
+              : techFilter !== 'ALL'
+                ? 'No work orders match the selected technician filter.'
+                : 'Convert an estimate or create one above.'
+          }
+        />
       ) : null}
 
-      {workOrders.rows.map((wo) => {
+      {visibleWorkOrders.map((wo) => {
         const woId = String(wo.id);
         const client = clientMap.get(String(wo.client_id));
         const clientName = client ? pickString(client, ['business_name']) || pickString(client, ['contact_name']) : 'Client';
@@ -681,9 +691,11 @@ export default function WorkOrdersScreen() {
               {!done ? (
                 <Pressable
                   style={styles.actionBtn}
-                  onPress={() => void openCalendarPicker(wo, clientName, false)}
-                  onLongPress={() => void openCalendarPicker(wo, clientName, true)}>
-                  <ThemedText type="smallBold">Add to Calendar</ThemedText>
+                  disabled={invitingWoId === woId}
+                  onPress={() => void handleSendCalendarInvite(wo, clientName)}>
+                  <ThemedText type="smallBold">
+                    {invitingWoId === woId ? 'Preparing...' : 'Send Calendar Invite'}
+                  </ThemedText>
                 </Pressable>
               ) : null}
 
@@ -729,8 +741,8 @@ export default function WorkOrdersScreen() {
               <View style={styles.reportBox}>
                 <ThemedText type="small" themeColor="textSecondary">Scheduled: {schedDisplay}</ThemedText>
                 {!done ? (
-                  <Pressable onPress={() => void openCalendarPicker(wo, clientName, true)}>
-                    <ThemedText type="linkPrimary">Switch Calendar Account (Outlook / Device)...</ThemedText>
+                  <Pressable onPress={() => void handleSendCalendarInvite(wo, clientName)}>
+                    <ThemedText type="linkPrimary">Export / Send .ics Calendar Invite...</ThemedText>
                   </Pressable>
                 ) : null}
                 {woLogs.map((te, idx) => (
@@ -759,17 +771,20 @@ export default function WorkOrdersScreen() {
                     <TextField label="Service Address" value={editAddress} onChangeText={setEditAddress} />
                     <TextField label="Description" value={editDesc} onChangeText={setEditDesc} />
                     <TextField label="Scheduled Date (MM/DD/YYYY)" placeholder="12/15/2026" value={editDate} onChangeText={setEditDate} />
-                    <ThemedText type="smallBold">Start Time</ThemedText>
+
+                    <ThemedText type="smallBold">Custom Start Time</ThemedText>
                     <View style={styles.chipRow}>
-                      {TIME_SLOTS.map((slot) => {
-                        const active = editTime === slot.value;
-                        return (
-                          <Pressable key={slot.value} onPress={() => setEditTime(slot.value)} style={[styles.chip, active && styles.chipActive]}>
-                            <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{slot.label}</ThemedText>
-                          </Pressable>
-                        );
-                      })}
+                      <Pressable style={[styles.chip, styles.chipActive]}>
+                        <ThemedText type="smallBold" style={styles.chipTextActive}>Custom</ThemedText>
+                      </Pressable>
                     </View>
+                    <TextField
+                      label="Start Time"
+                      placeholder="e.g. 9:30 AM or 13:15"
+                      value={editCustomTime}
+                      onChangeText={setEditCustomTime}
+                    />
+
                     <ThemedText type="smallBold">Duration</ThemedText>
                     <View style={styles.chipRow}>
                       {DURATIONS.map((d) => {
@@ -815,44 +830,13 @@ export default function WorkOrdersScreen() {
           </Card>
         );
       })}
-
-      <Modal visible={calModalVisible} transparent animationType="slide" onRequestClose={() => setCalModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
-            <ThemedText type="smallBold" style={styles.modalTitle}>Choose Calendar</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Select which calendar account should receive this job (your choice will be remembered; long-press "Add to Calendar" anytime to switch).
-            </ThemedText>
-            <ScrollView style={styles.calList}>
-              {writableCals.map((cal) => (
-                <Pressable
-                  key={cal.id}
-                  style={styles.calOption}
-                  onPress={() => {
-                    if (pendingCalJob) {
-                      void insertCalendarEvent(cal, pendingCalJob.wo, pendingCalJob.clientName);
-                    }
-                  }}>
-                  <View style={[styles.calDot, { backgroundColor: cal.color || '#2563EB' }]} />
-                  <View style={styles.calInfo}>
-                    <ThemedText type="smallBold">{cal.title}</ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {cal.source?.name || cal.ownerAccount || 'Device Calendar'}
-                    </ThemedText>
-                  </View>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Button label="Cancel" variant="ghost" onPress={() => setCalModalVisible(false)} />
-          </View>
-        </View>
-      </Modal>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   header: { gap: 12 },
+  filterBox: { gap: 4, marginTop: 4 },
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   btnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   actionBtn: {
@@ -876,30 +860,4 @@ const styles = StyleSheet.create({
   reportBox: { borderTopWidth: 1, borderColor: '#E2E8F0', paddingTop: 8, marginTop: 4, gap: 6 },
   thumbRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 4 },
   thumb: { width: 64, height: 64, borderRadius: 8, backgroundColor: '#E2E8F0' },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: '70%',
-    gap: 10,
-  },
-  modalTitle: { fontSize: 18 },
-  calList: { marginVertical: 6 },
-  calOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    borderBottomWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  calDot: { width: 14, height: 14, borderRadius: 7 },
-  calInfo: { flex: 1, gap: 2 },
 });

@@ -290,12 +290,17 @@ export default function InvoicesScreen() {
             </ThemedText>
           </View>
           <Pressable
-            onPress={() => setItemizedBill((v) => !v)}
-            style={[styles.toggleBtn, itemizedBill && styles.toggleBtnActive]}>
-            <ThemedText type="smallBold" style={itemizedBill ? styles.toggleBtnTextActive : undefined}>
-              {itemizedBill ? 'Itemized: ON' : 'Lump Sum: ON'}
-            </ThemedText>
-          </Pressable>
+  onPress={() => setItemizedBill((v) => !v)}
+  style={[
+    styles.toggleBtn,
+    itemizedBill ? styles.toggleBtnActive : styles.toggleBtnInactive,
+  ]}>
+  <ThemedText
+    type="smallBold"
+    style={itemizedBill ? styles.toggleBtnTextActive : styles.toggleBtnTextInactive}>
+    {itemizedBill ? 'Itemized: ON' : 'Lump Sum: ON'}
+  </ThemedText>
+</Pressable>
         </View>
       </Card>
 
@@ -422,8 +427,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#F97316',
     borderColor: '#F97316',
   },
+  toggleBtnInactive: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#CBD5E1',
+  },
   toggleBtnTextActive: {
     color: '#FFFFFF',
+  },
+  toggleBtnTextInactive: {
+    color: '#0F172A',
   },
   btnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   actionBtn: {

@@ -25,6 +25,13 @@ export default function LoginScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
 
+  async function claimInviteIfAny() {
+    const { error } = await supabase.rpc('claim_technician_invite');
+    if (error) {
+      console.warn('claim_technician_invite error:', error.message);
+    }
+  }
+
   async function onSubmit() {
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
@@ -45,6 +52,7 @@ export default function LoginScreen() {
         if (error) {
           throw error;
         }
+        await claimInviteIfAny();
         return;
       }
 
@@ -55,11 +63,13 @@ export default function LoginScreen() {
       if (error) {
         throw error;
       }
-      if (!data.session) {
-        setIsError(false);
-        setMessage('Account created. Check your email to confirm, then sign in.');
-        setMode('login');
+      if (data.session) {
+        await claimInviteIfAny();
+        return;
       }
+      setIsError(false);
+      setMessage('Account created. Check your email to confirm, then sign in.');
+      setMode('login');
     } catch (error) {
       setIsError(true);
       setMessage(errorMessage(error));

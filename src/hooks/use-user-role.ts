@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSession } from '@/context/session';
 import { supabase } from '../../lib/supabase';
 
@@ -9,11 +9,14 @@ export type UserRoleInfo = {
   ownerUserId: string | null;
   technicianId: string | null;
   techName: string | null;
+  refreshRole: () => Promise<void>;
 };
 
 export function useUserRole(): UserRoleInfo {
   const { session } = useSession();
-  const [state, setState] = useState<UserRoleInfo>({
+  const uid = session?.user.id ?? null;
+
+  const [state, setState] = useState<Omit<UserRoleInfo, 'refreshRole'>>({
     loading: true,
     isTech: false,
     isAdminTech: false,
@@ -22,48 +25,72 @@ export function useUserRole(): UserRoleInfo {
     techName: null,
   });
 
-  useEffect(() => {
-    let active = true;
-    async function checkRole() {
-      const uid = session?.user.id;
-      if (!uid) {
-        if (active) {
-          setState({ loading: false, isTech: false, isAdminTech: false, ownerUserId: null, technicianId: null, techName: null });
-        }
-        return;
-      }
-      const { data } = await supabase
-        .from('technicians')
-        .select('id, user_id, name, is_admin')
-        .eq('auth_user_id', uid)
-        .eq('active', true)
-        .maybeSingle();
+  const loadRole = useCallback(async (isMounted?: () => boolean) => {
+    const canUpdate = () => (isMounted ? isMounted() : true);
 
-      if (!active) return;
-      if (data && data.user_id !== uid) {
-        const admin = Boolean(data.is_admin);
-        setState({
-          loading: false,
-          isTech: !admin,
-          isAdminTech: admin,
-          ownerUserId: String(data.user_id),
-          technicianId: String(data.id),
-          techName: data.name ?? null,
-        });
-      } else {
+    if (!uid) {
+      if (canUpdate()) {
         setState({
           loading: false,
           isTech: false,
           isAdminTech: false,
-          ownerUserId: uid,
-          technicianId: data ? String(data.id) : null,
-          techName: data?.name ?? null,
+          ownerUserId: null,
+          technicianId: null,
+          techName: null,
         });
       }
+      return;
     }
-    void checkRole();
-    return () => { active = false; };
-  }, [session?.user.id]);
 
-  return state;
+    if (canUpdate()) {
+      setState((prev) => ({ ...prev, loading: true }));
+    }
+
+    const { data } = await supabase
+      .from('technicians')
+      .select('id, user_id, name, is_admin')
+      .eq('auth_user_id', uid)
+      .eq('active', true)
+      .maybeSingle();
+
+    if (!canUpdate()) return;
+
+    if (data && data.user_id !== uid) {
+      const admin = Boolean(data.is_admin);
+      setState({
+        loading: false,
+        isTech: !admin,
+        isAdminTech: admin,
+        ownerUserId: String(data.user_id),
+        technicianId: String(data.id),
+        techName: data.name ?? null,
+      });
+    } else {
+      setState({
+        loading: false,
+        isTech: false,
+        isAdminTech: false,
+        ownerUserId: uid,
+        technicianId: data ? String(data.id) : null,
+        techName: data?.name ?? null,
+      });
+    }
+  }, [uid]);
+
+  useEffect(() => {
+    let active = true;
+    void loadRole(() => active);
+    return () => {
+      active = false;
+    };
+  }, [loadRole]);
+
+  const refreshRole = useCallback(async () => {
+    await loadRole();
+  }, [loadRole]);
+
+  return {
+    ...state,
+    refreshRole,
+  };
 }
