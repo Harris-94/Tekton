@@ -82,14 +82,31 @@ export default function InvoicesScreen() {
           style: 'destructive',
           onPress: () => {
             void (async () => {
-              const invId = String(inv.id);
-              await supabase.from('invoice_items').delete().eq('invoice_id', invId);
-              const { error } = await supabase.from('invoices').delete().eq('id', invId);
-              if (error) {
-                Alert.alert('Delete Failed', errorMessage(error));
-                return;
-              }
-              await invoices.refresh();
+const invId = String(inv.id);
+            const { error: itemsError } = await supabase
+              .from('invoice_items')
+              .delete()
+              .eq('invoice_id', invId);
+            if (itemsError) {
+              Alert.alert('Delete Failed (Items)', errorMessage(itemsError));
+              return;
+            }
+
+            const { data, error } = await supabase
+              .from('invoices')
+              .delete()
+              .eq('id', invId)
+              .select();
+            if (error) {
+              Alert.alert('Delete Failed', errorMessage(error));
+              return;
+            }
+            if (!data || data.length === 0) {
+              Alert.alert('Nothing Deleted', 'No matching invoice row was deleted (check RLS DELETE policies or ID).');
+              return;
+            }
+
+            await invoices.refresh();
             })();
           },
         },
