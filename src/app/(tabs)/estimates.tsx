@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components/ui';
@@ -16,8 +16,7 @@ export default function EstimatesScreen() {
   const estimates = useSupabaseList('estimates');
   const clients = useSupabaseList('clients');
   const { ownerUserId } = useUserRole();
-const companyUserId = ownerUserId ?? session?.user.id;
-
+  const companyUserId = ownerUserId ?? session?.user.id;
 
   const [showForm, setShowForm] = useState(false);
   const [clientSearch, setClientSearch] = useState('');
@@ -28,6 +27,7 @@ const companyUserId = ownerUserId ?? session?.user.id;
   const [items, setItems] = useState<DraftItem[]>([{ item_type: 'Labor', description: '', quantity: '1', unit_price: '' }]);
   const [saving, setSaving] = useState(false);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -38,7 +38,10 @@ const companyUserId = ownerUserId ?? session?.user.id;
   const clientMap = new Map(clients.rows.map((c) => [String(c.id), c]));
 
   async function toggleItems(estId: string) {
-    if (expandedId === estId) { setExpandedId(null); return; }
+    if (expandedId === estId) {
+      setExpandedId(null);
+      return;
+    }
     setExpandedId(estId);
     setLoadingItems(true);
     const { data } = await supabase.from('estimate_items').select('*').eq('estimate_id', estId);
@@ -61,15 +64,25 @@ const companyUserId = ownerUserId ?? session?.user.id;
 
   function resetForm() {
     setClientSearch('');
-    setSelectedClientId(null); setServiceAddress(''); setDescription(''); setSuppliesEst('');
+    setSelectedClientId(null);
+    setServiceAddress('');
+    setDescription('');
+    setSuppliesEst('');
     setItems([{ item_type: 'Labor', description: '', quantity: '1', unit_price: '' }]);
     setFormError(null);
   }
 
   async function onCreate() {
-    if (!selectedClientId) { setFormError('Select a client above.'); return; }
-    if (!description.trim()) { setFormError('Enter a job description.'); return; }
-    setSaving(true); setFormError(null);
+    if (!selectedClientId) {
+      setFormError('Select a client above.');
+      return;
+    }
+    if (!description.trim()) {
+      setFormError('Enter a job description.');
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
     try {
       const { data: est, error: estErr } = await supabase
         .from('estimates')
@@ -91,23 +104,34 @@ const companyUserId = ownerUserId ?? session?.user.id;
         .map((it) => {
           const qty = Number(it.quantity) || 1;
           const price = Number(it.unit_price) || 0;
-          return { estimate_id: est.id, item_type: it.item_type, description: it.description.trim(), quantity: qty, unit_price: price };
+          return {
+            estimate_id: est.id,
+            item_type: it.item_type,
+            description: it.description.trim(),
+            quantity: qty,
+            unit_price: price,
+          };
         });
 
       if (validItems.length > 0) {
         const { error: itemErr } = await supabase.from('estimate_items').insert(validItems);
         if (itemErr) throw itemErr;
       }
-      resetForm(); setShowForm(false); await estimates.refresh();
-    } catch (err) { setFormError(errorMessage(err)); }
-    finally { setSaving(false); }
+      resetForm();
+      setShowForm(false);
+      await estimates.refresh();
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function convertToWorkOrder(est: Row) {
     const estId = String(est.id);
     setConvertingId(estId);
     try {
-const { data: wo, error: woErr } = await supabase
+      const { data: wo, error: woErr } = await supabase
         .from('work_orders')
         .insert({
           user_id: companyUserId,
@@ -135,32 +159,74 @@ const { data: wo, error: woErr } = await supabase
 
       await supabase.from('estimates').update({ status: 'approved' }).eq('id', estId);
       await estimates.refresh();
-      Alert.alert('Work Order Created', `Estimate #${est.estimate_number} converted to Work Order #${wo.work_order_number}.`);
-    } catch (err) { Alert.alert('Conversion Failed', errorMessage(err)); }
-    finally { setConvertingId(null); }
+      Alert.alert(
+        'Work Order Created',
+        `Estimate #${est.estimate_number} converted to Work Order #${wo.work_order_number}.`,
+      );
+    } catch (err) {
+      Alert.alert('Conversion Failed', errorMessage(err));
+    } finally {
+      setConvertingId(null);
+    }
+  }
+
+  async function performDelete(est: Row) {
+    const estId = String(est.id);
+    setDeletingId(estId);
+    try {
+      const { error: itemsError } = await supabase
+        .from('estimate_items')
+        .delete()
+        .eq('estimate_id', estId);
+      if (itemsError) {
+        Alert.alert('Delete Failed (Items)', errorMessage(itemsError));
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('estimates')
+        .delete()
+        .eq('id', estId)
+        .select();
+      if (error) {
+        Alert.alert('Delete Failed', errorMessage(error));
+        return;
+      }
+      if (!data || data.length === 0) {
+        Alert.alert(
+          'Nothing Deleted',
+          'No matching estimate row was deleted (check RLS DELETE policies or ID).',
+        );
+        return;
+      }
+
+      await estimates.refresh();
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   function confirmDelete(est: Row) {
-    Alert.alert(
-      `Delete Estimate #${est.estimate_number ?? ''}?`,
-      'This will permanently remove this estimate and its line items.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              const estId = String(est.id);
-              await supabase.from('estimate_items').delete().eq('estimate_id', estId);
-              const { error } = await supabase.from('estimates').delete().eq('id', estId);
-              if (error) { Alert.alert('Delete Failed', errorMessage(error)); return; }
-              await estimates.refresh();
-            })();
-          },
+    const title = `Delete Estimate #${est.estimate_number ?? ''}?`;
+    const message = 'This will permanently remove this estimate and its line items.';
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
+        void performDelete(est);
+      }
+      return;
+    }
+
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void performDelete(est);
         },
-      ],
-    );
+      },
+    ]);
   }
 
   async function emailEstimate(est: Row) {
@@ -176,10 +242,9 @@ const { data: wo, error: woErr } = await supabase
     try {
       const [{ data: itemsData }, { data: prof }] = await Promise.all([
         supabase.from('estimate_items').select('*').eq('estimate_id', estId),
-             companyUserId
-       ? supabase.from('company_profiles').select('*').eq('user_id', companyUserId).maybeSingle()
-       : Promise.resolve({ data: null }),
-
+        companyUserId
+          ? supabase.from('company_profiles').select('*').eq('user_id', companyUserId).maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
 
       const bizName = prof?.company_name || 'Tekton Field Services';
@@ -188,15 +253,21 @@ const { data: wo, error: woErr } = await supabase
         ? `<img src="${prof.logo_url}" alt="${bizName}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;margin-bottom:8px;" />`
         : '';
 
-      const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Valued Client';
+      const clientName = client
+        ? pickString(client, ['business_name']) || pickString(client, ['contact_name'])
+        : 'Valued Client';
       const rowsHtml = (itemsData ?? [])
-        .map((it) => `<tr><td style="padding:6px;border-bottom:1px solid #eee;">${it.description}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">${it.quantity} x $${Number(it.unit_price).toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${Number(it.line_total).toFixed(2)}</td></tr>`)
+        .map(
+          (it) =>
+            `<tr><td style="padding:6px;border-bottom:1px solid #eee;">${it.description}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">${it.quantity} x $${Number(it.unit_price).toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${Number(it.line_total).toFixed(2)}</td></tr>`,
+        )
         .join('');
 
       const supplies = Number(est.supplies_estimate) || 0;
-      const suppliesRow = supplies > 0
-        ? `<tr><td style="padding:6px;border-bottom:1px solid #eee;">Estimated Supplies & Materials</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">1 x $${supplies.toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${supplies.toFixed(2)}</td></tr>`
-        : '';
+      const suppliesRow =
+        supplies > 0
+          ? `<tr><td style="padding:6px;border-bottom:1px solid #eee;">Estimated Supplies & Materials</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">1 x $${supplies.toFixed(2)}</td><td style="padding:6px;border-bottom:1px solid #eee;text-align:right;">$${supplies.toFixed(2)}</td></tr>`
+          : '';
 
       const html = [
         '<div style="font-family:sans-serif;max-width:600px;margin:auto;color:#1e293b;">',
@@ -228,20 +299,40 @@ const { data: wo, error: woErr } = await supabase
       if (data?.error) throw new Error(data.error);
 
       Alert.alert('Estimate Emailed', `Sent Estimate #${est.estimate_number ?? ''} to ${recipient}`);
-    } catch (err) { Alert.alert('Email Failed', errorMessage(err)); }
-    finally { setSendingId(null); }
+    } catch (err) {
+      Alert.alert('Email Failed', errorMessage(err));
+    } finally {
+      setSendingId(null);
+    }
   }
 
   return (
-    <Screen refreshing={estimates.loading} onRefresh={() => { void estimates.refresh(); void clients.refresh(); }}>
+    <Screen
+      refreshing={estimates.loading}
+      onRefresh={() => {
+        void estimates.refresh();
+        void clients.refresh();
+      }}>
       <View style={styles.header}>
         <ThemedText type="subtitle">Estimates</ThemedText>
-        <Button label={showForm ? 'Cancel' : '+ New Estimate'} variant={showForm ? 'ghost' : 'primary'} onPress={() => { if (!showForm) void clients.refresh(); setShowForm((v) => !v); }} />
+        <Button
+          label={showForm ? 'Cancel' : '+ New Estimate'}
+          variant={showForm ? 'ghost' : 'primary'}
+          onPress={() => {
+            if (!showForm) void clients.refresh();
+            setShowForm((v) => !v);
+          }}
+        />
       </View>
 
       {showForm ? (
         <Card>
-          <TextField label="Search Client" placeholder="Type name, business, or address..." value={clientSearch} onChangeText={setClientSearch} />
+          <TextField
+            label="Search Client"
+            placeholder="Type name, business, or address..."
+            value={clientSearch}
+            onChangeText={setClientSearch}
+          />
           <View style={styles.chipRow}>
             {clients.rows
               .filter((c) => {
@@ -249,7 +340,10 @@ const { data: wo, error: woErr } = await supabase
                 if (selectedClientId === id) return true;
                 const q = clientSearch.trim().toLowerCase();
                 if (!q) return false;
-                return [pickString(c, ['business_name']), pickString(c, ['contact_name']), pickString(c, ['address_1'])].join(' ').toLowerCase().includes(q);
+                return [pickString(c, ['business_name']), pickString(c, ['contact_name']), pickString(c, ['address_1'])]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
               })
               .slice(0, 8)
               .map((c) => {
@@ -258,28 +352,74 @@ const { data: wo, error: woErr } = await supabase
                 const active = selectedClientId === id;
                 return (
                   <Pressable key={id} onPress={() => selectClient(c)} style={[styles.chip, active && styles.chipActive]}>
-                    <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{label}</ThemedText>
+                    <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>
+                      {label}
+                    </ThemedText>
                   </Pressable>
                 );
               })}
           </View>
-          <TextField label="Service Address" placeholder="123 Main St" value={serviceAddress} onChangeText={setServiceAddress} />
-          <TextField label="Scope / Description" placeholder="Replace water heater & test pressure" value={description} onChangeText={setDescription} />
-          <TextField label="Estimated Supplies ($)" keyboardType="decimal-pad" placeholder="0.00" value={suppliesEst} onChangeText={setSuppliesEst} />
+          <TextField
+            label="Service Address"
+            placeholder="123 Main St"
+            value={serviceAddress}
+            onChangeText={setServiceAddress}
+          />
+          <TextField
+            label="Scope / Description"
+            placeholder="Replace water heater & test pressure"
+            value={description}
+            onChangeText={setDescription}
+          />
+          <TextField
+            label="Estimated Supplies ($)"
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            value={suppliesEst}
+            onChangeText={setSuppliesEst}
+          />
 
           <ThemedText type="smallBold">Line Items</ThemedText>
           {items.map((it, idx) => (
             <View key={idx} style={styles.itemBox}>
-              <TextField label={`Item #${idx + 1} Description`} placeholder="Labor or part" value={it.description} onChangeText={(v) => updateItem(idx, 'description', v)} />
+              <TextField
+                label={`Item #${idx + 1} Description`}
+                placeholder="Labor or part"
+                value={it.description}
+                onChangeText={(v) => updateItem(idx, 'description', v)}
+              />
               <View style={styles.row}>
-                <View style={styles.half}><TextField label="Qty" keyboardType="decimal-pad" value={it.quantity} onChangeText={(v) => updateItem(idx, 'quantity', v)} /></View>
-                <View style={styles.half}><TextField label="Unit Price ($)" keyboardType="decimal-pad" placeholder="95" value={it.unit_price} onChangeText={(v) => updateItem(idx, 'unit_price', v)} /></View>
+                <View style={styles.half}>
+                  <TextField
+                    label="Qty"
+                    keyboardType="decimal-pad"
+                    value={it.quantity}
+                    onChangeText={(v) => updateItem(idx, 'quantity', v)}
+                  />
+                </View>
+                <View style={styles.half}>
+                  <TextField
+                    label="Unit Price ($)"
+                    keyboardType="decimal-pad"
+                    placeholder="95"
+                    value={it.unit_price}
+                    onChangeText={(v) => updateItem(idx, 'unit_price', v)}
+                  />
+                </View>
               </View>
             </View>
           ))}
-          <Button label="+ Add Line Item" variant="ghost" onPress={() => setItems([...items, { item_type: 'Labor', description: '', quantity: '1', unit_price: '' }])} />
+          <Button
+            label="+ Add Line Item"
+            variant="ghost"
+            onPress={() => setItems([...items, { item_type: 'Labor', description: '', quantity: '1', unit_price: '' }])}
+          />
           <ThemedText type="smallBold">Total: {formatMoney(grandTotal)}</ThemedText>
-          {formError ? <ThemedText type="small" themeColor="danger">{formError}</ThemedText> : null}
+          {formError ? (
+            <ThemedText type="small" themeColor="danger">
+              {formError}
+            </ThemedText>
+          ) : null}
           <Button label="Save Estimate" loading={saving} onPress={() => void onCreate()} />
         </Card>
       ) : null}
@@ -292,7 +432,9 @@ const { data: wo, error: woErr } = await supabase
       {estimates.rows.map((row) => {
         const estId = String(row.id);
         const client = clientMap.get(String(row.client_id));
-        const clientName = client ? (pickString(client, ['business_name']) || pickString(client, ['contact_name'])) : 'Client';
+        const clientName = client
+          ? pickString(client, ['business_name']) || pickString(client, ['contact_name'])
+          : 'Client';
         const status = pickString(row, ['status']) || 'draft';
         const isApproved = status.toLowerCase() === 'approved';
         const isOpen = expandedId === estId;
@@ -300,11 +442,19 @@ const { data: wo, error: woErr } = await supabase
         return (
           <Card key={estId}>
             <View style={styles.rowTop}>
-              <ThemedText type="smallBold">#{String(row.estimate_number ?? '')} - {clientName}</ThemedText>
+              <ThemedText type="smallBold">
+                #{String(row.estimate_number ?? '')} - {clientName}
+              </ThemedText>
               <Badge label={status} />
             </View>
-            {pickString(row, ['description']) ? <ThemedText type="small">{pickString(row, ['description'])}</ThemedText> : null}
-            {pickString(row, ['service_address']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['service_address'])}</ThemedText> : null}
+            {pickString(row, ['description']) ? (
+              <ThemedText type="small">{pickString(row, ['description'])}</ThemedText>
+            ) : null}
+            {pickString(row, ['service_address']) ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {pickString(row, ['service_address'])}
+              </ThemedText>
+            ) : null}
             <ThemedText type="smallBold">{formatMoney(Number(row.total_amount) || 0)}</ThemedText>
 
             <View style={styles.btnGrid}>
@@ -334,18 +484,28 @@ const { data: wo, error: woErr } = await supabase
                 </Pressable>
               ) : null}
 
-              <Pressable style={[styles.actionBtn, styles.dangerBtn]} onPress={() => confirmDelete(row)}>
-                <ThemedText type="smallBold" style={styles.dangerBtnText}>Delete</ThemedText>
+              <Pressable
+                style={[styles.actionBtn, styles.dangerBtn]}
+                disabled={deletingId === estId}
+                onPress={() => confirmDelete(row)}>
+                <ThemedText type="smallBold" style={styles.dangerBtnText}>
+                  {deletingId === estId ? 'Deleting...' : 'Delete'}
+                </ThemedText>
               </Pressable>
             </View>
 
             {isOpen ? (
               <View style={styles.itemBox}>
                 {loadingItems ? <ThemedText type="small">Loading items...</ThemedText> : null}
-                {!loadingItems && estItems.length === 0 ? <ThemedText type="small" themeColor="textSecondary">No line items.</ThemedText> : null}
+                {!loadingItems && estItems.length === 0 ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    No line items.
+                  </ThemedText>
+                ) : null}
                 {estItems.map((it, i) => (
                   <ThemedText key={String(it.id ?? i)} type="small">
-                    • {pickString(it, ['description'])} ({String(it.quantity)}x @ {formatMoney(Number(it.unit_price) || 0)}) = {formatMoney(Number(it.line_total) || 0)}
+                    - {pickString(it, ['description'])} ({String(it.quantity)}x @{' '}
+                    {formatMoney(Number(it.unit_price) || 0)}) = {formatMoney(Number(it.line_total) || 0)}
                   </ThemedText>
                 ))}
               </View>
@@ -383,4 +543,3 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },
 });
-

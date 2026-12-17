@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Badge, Card, EmptyState, Screen, TextField } from '@/components/ui';
@@ -22,6 +22,7 @@ export default function InvoicesScreen() {
   const [lineItems, setLineItems] = useState<Row[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [testEmail, setTestEmail] = useState('');
   const [itemizedBill, setItemizedBill] = useState(false);
@@ -71,47 +72,63 @@ export default function InvoicesScreen() {
     }
   }
 
+  async function performDelete(inv: Row) {
+    const invId = String(inv.id);
+    setDeletingId(invId);
+    try {
+      const { error: itemsError } = await supabase
+        .from('invoice_items')
+        .delete()
+        .eq('invoice_id', invId);
+      if (itemsError) {
+        Alert.alert('Delete Failed (Items)', errorMessage(itemsError));
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('invoices')
+        .delete()
+        .eq('id', invId)
+        .select();
+      if (error) {
+        Alert.alert('Delete Failed', errorMessage(error));
+        return;
+      }
+      if (!data || data.length === 0) {
+        Alert.alert(
+          'Nothing Deleted',
+          'No matching invoice row was deleted (check RLS DELETE policies or ID).',
+        );
+        return;
+      }
+
+      await invoices.refresh();
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   function confirmDelete(inv: Row) {
-    Alert.alert(
-      `Delete Invoice #${inv.invoice_number}?`,
-      'This will permanently remove this invoice and its line items.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-const invId = String(inv.id);
-            const { error: itemsError } = await supabase
-              .from('invoice_items')
-              .delete()
-              .eq('invoice_id', invId);
-            if (itemsError) {
-              Alert.alert('Delete Failed (Items)', errorMessage(itemsError));
-              return;
-            }
+    const title = `Delete Invoice #${inv.invoice_number}?`;
+    const message = 'This will permanently remove this invoice and its line items.';
 
-            const { data, error } = await supabase
-              .from('invoices')
-              .delete()
-              .eq('id', invId)
-              .select();
-            if (error) {
-              Alert.alert('Delete Failed', errorMessage(error));
-              return;
-            }
-            if (!data || data.length === 0) {
-              Alert.alert('Nothing Deleted', 'No matching invoice row was deleted (check RLS DELETE policies or ID).');
-              return;
-            }
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
+        void performDelete(inv);
+      }
+      return;
+    }
 
-            await invoices.refresh();
-            })();
-          },
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void performDelete(inv);
         },
-      ],
-    );
+      },
+    ]);
   }
 
   async function emailInvoice(inv: Row) {
@@ -344,9 +361,12 @@ const invId = String(inv.id);
                 </ThemedText>
               </Pressable>
 
-              <Pressable style={[styles.actionBtn, styles.dangerBtn]} onPress={() => confirmDelete(inv)}>
+              <Pressable
+                style={[styles.actionBtn, styles.dangerBtn]}
+                disabled={deletingId === invId}
+                onPress={() => confirmDelete(inv)}>
                 <ThemedText type="smallBold" style={styles.dangerBtnText}>
-                  Delete
+                  {deletingId === invId ? 'Deleting...' : 'Delete'}
                 </ThemedText>
               </Pressable>
             </View>

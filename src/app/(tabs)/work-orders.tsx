@@ -3,7 +3,7 @@ import * as Calendar from 'expo-calendar';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useState } from 'react';
-import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { SignaturePad } from '@/components/signature-pad';
 import { ThemedText } from '@/components/themed-text';
@@ -59,6 +59,7 @@ export default function WorkOrdersScreen() {
   const [savingNew, setSavingNew] = useState(false);
 
   const [clockingId, setClockingId] = useState<string | null>(null);
+  const [deletingWoId, setDeletingWoId] = useState<string | null>(null);
   const [reportWoId, setReportWoId] = useState<string | null>(null);
   const [jobDate, setJobDate] = useState(todayUS);
   const [hoursWorked, setHoursWorked] = useState('');
@@ -408,7 +409,7 @@ export default function WorkOrdersScreen() {
       const total = laborCost + supplies;
       const today = new Date().toISOString().slice(0, 10);
 
-   const { data: inv, error: invErr } = await supabase
+      const { data: inv, error: invErr } = await supabase
         .from('invoices')
         .insert({
           user_id: companyUserId,
@@ -435,7 +436,6 @@ export default function WorkOrdersScreen() {
           description: rep?.work_performed || wo.description || 'Field Labor',
           quantity: hours,
           unit_price: rate,
-         
         });
       }
       if (supplies > 0) {
@@ -445,13 +445,12 @@ export default function WorkOrdersScreen() {
           description: 'Actual Supplies / Materials',
           quantity: 1,
           unit_price: supplies,
-          
         });
       }
-     if (itemsToInsert.length > 0) {
-  const { error: itemErr } = await supabase.from('invoice_items').insert(itemsToInsert);
-  if (itemErr) throw itemErr;
-}
+      if (itemsToInsert.length > 0) {
+        const { error: itemErr } = await supabase.from('invoice_items').insert(itemsToInsert);
+        if (itemErr) throw itemErr;
+      }
 
       await invoices.refresh();
       Alert.alert('Invoice Generated', `Invoice #${inv.invoice_number} created for $${total.toFixed(2)}!`);
@@ -462,34 +461,65 @@ export default function WorkOrdersScreen() {
     }
   }
 
+  async function performDeleteWo(wo: Row) {
+    const woId = String(wo.id);
+    setDeletingWoId(woId);
+    try {
+      const [itemsRes, logsRes, reportsRes] = await Promise.all([
+        supabase.from('work_order_items').delete().eq('work_order_id', woId),
+        supabase.from('time_entries').delete().eq('work_order_id', woId),
+        supabase.from('job_reports').delete().eq('work_order_id', woId),
+      ]);
+      const childErr = itemsRes.error || logsRes.error || reportsRes.error;
+      if (childErr) {
+        Alert.alert('Delete Failed (Related Records)', errorMessage(childErr));
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('work_orders')
+        .delete()
+        .eq('id', woId)
+        .select();
+      if (error) {
+        Alert.alert('Delete Failed', errorMessage(error));
+        return;
+      }
+      if (!data || data.length === 0) {
+        Alert.alert(
+          'Nothing Deleted',
+          'No matching work order row was deleted (check RLS DELETE policies, linked invoices, or ID).',
+        );
+        return;
+      }
+
+      await workOrders.refresh();
+    } finally {
+      setDeletingWoId(null);
+    }
+  }
+
   function confirmDeleteWo(wo: Row) {
-    Alert.alert(
-      `Delete Work Order #${wo.work_order_number ?? ''}?`,
-      'This will permanently remove this work order, its line items, time logs, and job reports.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              const woId = String(wo.id);
-              await Promise.all([
-                supabase.from('work_order_items').delete().eq('work_order_id', woId),
-                supabase.from('time_entries').delete().eq('work_order_id', woId),
-                supabase.from('job_reports').delete().eq('work_order_id', woId),
-              ]);
-              const { error } = await supabase.from('work_orders').delete().eq('id', woId);
-              if (error) {
-                Alert.alert('Delete Failed', errorMessage(error));
-                return;
-              }
-              await workOrders.refresh();
-            })();
-          },
+    const title = `Delete Work Order #${wo.work_order_number ?? ''}?`;
+    const message = 'This will permanently remove this work order, its line items, time logs, and job reports.';
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
+        void performDeleteWo(wo);
+      }
+      return;
+    }
+
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void performDeleteWo(wo);
         },
-      ],
-    );
+      },
+    ]);
   }
 
   return (
@@ -684,8 +714,13 @@ export default function WorkOrdersScreen() {
               ) : null}
 
               {!isTech ? (
-                <Pressable style={[styles.actionBtn, styles.dangerBtn]} onPress={() => confirmDeleteWo(wo)}>
-                  <ThemedText type="smallBold" style={styles.dangerBtnText}>Delete</ThemedText>
+                <Pressable
+                  style={[styles.actionBtn, styles.dangerBtn]}
+                  disabled={deletingWoId === woId}
+                  onPress={() => confirmDeleteWo(wo)}>
+                  <ThemedText type="smallBold" style={styles.dangerBtnText}>
+                    {deletingWoId === woId ? 'Deleting...' : 'Delete'}
+                  </ThemedText>
                 </Pressable>
               ) : null}
             </View>
