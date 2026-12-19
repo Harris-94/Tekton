@@ -1,4 +1,6 @@
 import * as FileSystem from 'expo-file-system';
+import { getContentUriAsync } from 'expo-file-system/legacy';
+import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
@@ -101,8 +103,58 @@ export function buildWorkOrderIcs(input: WorkOrderInviteInput): string {
   return lines.join('\r\n');
 }
 
+function sanitizeIcsFilename(filename: string): string {
+  const withoutExt = filename.trim().replace(/\.ics$/i, '');
+  const safe = withoutExt.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `${safe || 'work-order'}.ics`;
+}
+
+type ModernFileSystemModule = {
+  Paths?: {
+    cache?: { uri?: string };
+    document?: { uri?: string };
+  };
+  File?: new (dir: unknown, name: string) => {
+    uri: string;
+    write: (content: string) => void;
+  };
+  cacheDirectory?: string | null;
+  documentDirectory?: string | null;
+  EncodingType?: { UTF8?: string };
+  writeAsStringAsync?: (
+    fileUri: string,
+    content: string,
+    options?: { encoding?: string }
+  ) => Promise<void>;
+};
+
+async function writeIcsToLocalFile(safeName: string, icsContent: string): Promise<string> {
+  const fsModule = FileSystem as unknown as ModernFileSystemModule;
+
+  // Prefer Expo SDK 54+ FileSystem.Paths / File when present
+  const modernDir = fsModule.Paths?.cache ?? fsModule.Paths?.document;
+  if (modernDir && fsModule.File) {
+    const file = new fsModule.File(modernDir, safeName);
+    file.write(icsContent);
+    return file.uri;
+  }
+
+  // Fallback for legacy expo-file-system APIs
+  const baseDir = fsModule.cacheDirectory ?? fsModule.documentDirectory;
+  if (!baseDir || !fsModule.writeAsStringAsync) {
+    throw new Error('No local file directory available to save calendar invite.');
+  }
+
+  const normalizedDir = baseDir.endsWith('/') ? baseDir : `${baseDir}/`;
+  const fileUri = `${normalizedDir}${safeName}`;
+  await fsModule.writeAsStringAsync(fileUri, icsContent, {
+    encoding: fsModule.EncodingType?.UTF8 ?? 'utf8',
+  });
+  return fileUri;
+}
+
 export async function shareOrDownloadIcs(filename: string, icsContent: string): Promise<void> {
-  const safeName = filename.endsWith('.ics') ? filename : `${filename}.ics`;
+  const safeName = sanitizeIcsFilename(filename);
 
   if (Platform.OS === 'web') {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -113,19 +165,12 @@ export async function shareOrDownloadIcs(filename: string, icsContent: string): 
     link.download = safeName;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
     URL.revokeObjectURL(url);
     return;
   }
 
-  const baseDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
-  if (!baseDir) {
-    throw new Error('No local file directory available to save calendar invite.');
-  }
-  const fileUri = `${baseDir}${safeName}`;
-  await FileSystem.writeAsStringAsync(fileUri, icsContent, {
-    encoding: FileSystem.EncodingType.UTF8,
-  });
+  const fileUri = await writeIcsToLocalFile(safeName, icsContent);
 
   const canShare = await Sharing.isAvailableAsync();
   if (!canShare) {
@@ -137,4 +182,31 @@ export async function shareOrDownloadIcs(filename: string, icsContent: string): 
     dialogTitle: 'Share Calendar Invite (.ics)',
     UTI: 'com.apple.ical.ics',
   });
+}
+
+export async function openIcsOnDevice(filename: string, icsContent: string): Promise<void> {
+  const safeName = sanitizeIcsFilename(filename);
+
+  if (Platform.OS === 'web') {
+    await shareOrDownloadIcs(safeName, icsContent);
+    return;
+  }
+
+  const fileUri = await writeIcsToLocalFile(safeName, icsContent);
+
+  if (Platform.OS === 'android') {
+    try {
+      const contentUri = await getContentUriAsync(fileUri);
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri,
+        type: 'text/calendar',
+        flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+      });
+      return;
+    } catch {
+      // Fall back to the share sheet if no calendar app handles VIEW
+    }
+  }
+
+  await shareOrDownloadIcs(safeName, icsContent);
 }

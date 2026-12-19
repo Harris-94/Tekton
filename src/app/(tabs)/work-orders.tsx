@@ -1,7 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
-import * as Location from 'expo-location';
 import { useState } from 'react';
-import { Alert, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { SignaturePad } from '@/components/signature-pad';
 import { ThemedText } from '@/components/themed-text';
@@ -9,8 +8,10 @@ import { Badge, Button, Card, EmptyState, Screen, TextField } from '@/components
 import { useSession } from '@/context/session';
 import { useSupabaseList } from '@/hooks/use-supabase-list';
 import { useUserRole } from '@/hooks/use-user-role';
-import { buildWorkOrderIcs, shareOrDownloadIcs } from '@/utils/ics';
+import { clockInWithLocation } from '@/services/timeTracking';
+import { buildWorkOrderIcs, openIcsOnDevice, shareOrDownloadIcs } from '@/utils/ics';
 import { errorMessage, formatDateUS, formatTime12h, parseDateUS, pickString, type Row } from '@/utils/format';
+import { getClockInLocation } from '@/utils/location';
 import { supabase } from '../../../lib/supabase';
 
 const DURATIONS = [
@@ -24,6 +25,7 @@ export default function WorkOrdersScreen() {
   const { session } = useSession();
   const { isTech, ownerUserId } = useUserRole();
   const companyUserId = ownerUserId ?? session?.user.id;
+  const currentUserId = session?.user.id ?? null;
 
   const workOrders = useSupabaseList('work_orders');
   const clients = useSupabaseList('clients');
@@ -47,8 +49,10 @@ export default function WorkOrdersScreen() {
   const [savingNew, setSavingNew] = useState(false);
 
   const [clockingId, setClockingId] = useState<string | null>(null);
+  const [clockError, setClockError] = useState<string | null>(null);
   const [deletingWoId, setDeletingWoId] = useState<string | null>(null);
   const [invitingWoId, setInvitingWoId] = useState<string | null>(null);
+  const [openingIcsWoId, setOpeningIcsWoId] = useState<string | null>(null);
   const [reportWoId, setReportWoId] = useState<string | null>(null);
   const [jobDate, setJobDate] = useState(todayUS);
   const [hoursWorked, setHoursWorked] = useState('');
@@ -122,33 +126,32 @@ export default function WorkOrdersScreen() {
     return { uploadedPhotos, sigUrl };
   }
 
-  async function getGps() {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') throw new Error('Location permission is required to clock in/out.');
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  function buildWorkOrderCalendarFile(wo: Row, clientName: string) {
+    const woId = String(wo.id);
+    const dateStr = pickString(wo, ['scheduled_date']) || new Date().toISOString().slice(0, 10);
+    const timeStr = pickString(wo, ['scheduled_time']) || '9:00 AM';
+    const mins = Number(wo.duration_minutes) || 120;
+
+    const icsContent = buildWorkOrderIcs({
+      uid: woId,
+      workOrderNumber: wo.work_order_number as string | number | null,
+      clientName,
+      description: pickString(wo, ['description']),
+      serviceAddress: pickString(wo, ['service_address']),
+      scheduledDate: dateStr,
+      scheduledTime: timeStr,
+      durationMinutes: mins,
+    });
+
+    const fileName = `WO-${String(wo.work_order_number ?? woId.slice(0, 8))}.ics`;
+    return { fileName, icsContent };
   }
 
   async function handleSendCalendarInvite(wo: Row, clientName: string) {
     const woId = String(wo.id);
     setInvitingWoId(woId);
     try {
-      const dateStr = pickString(wo, ['scheduled_date']) || new Date().toISOString().slice(0, 10);
-      const timeStr = pickString(wo, ['scheduled_time']) || '9:00 AM';
-      const mins = Number(wo.duration_minutes) || 120;
-
-      const icsContent = buildWorkOrderIcs({
-        uid: woId,
-        workOrderNumber: wo.work_order_number as string | number | null,
-        clientName,
-        description: pickString(wo, ['description']),
-        serviceAddress: pickString(wo, ['service_address']),
-        scheduledDate: dateStr,
-        scheduledTime: timeStr,
-        durationMinutes: mins,
-      });
-
-      const fileName = `WO-${String(wo.work_order_number ?? woId.slice(0, 8))}.ics`;
+      const { fileName, icsContent } = buildWorkOrderCalendarFile(wo, clientName);
       await shareOrDownloadIcs(fileName, icsContent);
     } catch (err) {
       Alert.alert('Calendar Invite Error', errorMessage(err));
@@ -157,24 +160,42 @@ export default function WorkOrdersScreen() {
     }
   }
 
+  async function handleOpenCalendarFile(wo: Row, clientName: string) {
+    const woId = String(wo.id);
+    setOpeningIcsWoId(woId);
+    try {
+      const { fileName, icsContent } = buildWorkOrderCalendarFile(wo, clientName);
+      await openIcsOnDevice(fileName, icsContent);
+    } catch (err) {
+      Alert.alert('Calendar File Error', errorMessage(err));
+    } finally {
+      setOpeningIcsWoId(null);
+    }
+  }
+
   async function handleClockIn(wo: Row) {
     const woId = String(wo.id);
+    if (clockingId === woId) return;
+    setClockError(null);
     setClockingId(woId);
     try {
-      const gps = await getGps();
-      const { error } = await supabase.from('time_entries').insert({
-        user_id: companyUserId,
-        work_order_id: woId,
-        technician_id: wo.technician_id || null,
-        clock_in_at: new Date().toISOString(),
-        clock_in_lat: gps.lat,
-        clock_in_lng: gps.lng,
+      if (!companyUserId || !currentUserId) {
+        throw new Error('Missing company or user session; please reload and try again.');
+      }
+      const created = await clockInWithLocation({
+        companyUserId,
+        userId: currentUserId,
+        workOrderId: woId,
       });
-      if (error) throw error;
       await timeEntries.refresh();
-      Alert.alert('Clocked In', `GPS recorded (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)})`);
+      const recordedAddress =
+        pickString(created as Row, ['clock_in_address']) ||
+        `${Number((created as Row).clock_in_latitude ?? 0).toFixed(4)}, ${Number((created as Row).clock_in_longitude ?? 0).toFixed(4)}`;
+      Alert.alert('Clocked In', `Recorded at ${recordedAddress}`);
     } catch (err) {
-      Alert.alert('Clock In Error', errorMessage(err));
+      const msg = errorMessage(err);
+      setClockError(msg);
+      Alert.alert('Clock In Error', msg);
     } finally {
       setClockingId(null);
     }
@@ -182,39 +203,53 @@ export default function WorkOrdersScreen() {
 
   async function handleClockOut(wo: Row, activeEntry: Row) {
     const woId = String(wo.id);
+    if (clockingId === woId) return;
+    setClockError(null);
     setClockingId(woId);
     try {
-      const gps = await getGps();
+      const loc = await getClockInLocation();
       const now = new Date();
-      const start = new Date(String(activeEntry.clock_in_at));
+      const startRaw = activeEntry.clock_in_at ?? activeEntry.clocked_in_at;
+      const start = new Date(String(startRaw));
       const hrs = Math.max(0.01, Math.round(((now.getTime() - start.getTime()) / 3600000) * 100) / 100);
       const { error } = await supabase
         .from('time_entries')
         .update({
           clock_out_at: now.toISOString(),
-          clock_out_lat: gps.lat,
-          clock_out_lng: gps.lng,
+          clock_out_latitude: loc.latitude,
+          clock_out_longitude: loc.longitude,
+          clock_out_address: loc.address,
           total_hours: hrs,
         })
         .eq('id', String(activeEntry.id));
       if (error) throw error;
       await timeEntries.refresh();
-      Alert.alert('Clocked Out', `Logged ${hrs} hrs at (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)})`);
+      Alert.alert('Clocked Out', `Logged ${hrs} hrs at ${loc.address}`);
     } catch (err) {
-      Alert.alert('Clock Out Error', errorMessage(err));
+      const msg = errorMessage(err);
+      setClockError(msg);
+      Alert.alert('Clock Out Error', msg);
     } finally {
       setClockingId(null);
     }
   }
 
   function startEditWo(wo: Row) {
+    const woId = String(wo.id);
+    if (editingWoId === woId) {
+      setEditingWoId(null);
+      return;
+    }
     const existingTime = pickString(wo, ['scheduled_time']);
-    setEditingWoId(String(wo.id));
+    setEditingWoId(woId);
     setEditAddress(pickString(wo, ['service_address']));
     setEditDesc(pickString(wo, ['description']));
     setEditDate(formatDateUS(wo.scheduled_date));
     setEditCustomTime(existingTime ? formatTime12h(existingTime) : '9:00 AM');
     setEditDuration(Number(wo.duration_minutes) || 120);
+    if (openWoId !== woId) {
+      void loadWoRecords(woId);
+    }
   }
 
   async function saveEditWo(woId: string) {
@@ -246,12 +281,7 @@ export default function WorkOrdersScreen() {
     }
   }
 
-  async function toggleWoDetails(woId: string) {
-    if (openWoId === woId) {
-      setOpenWoId(null);
-      return;
-    }
-    setOpenWoId(woId);
+  async function loadWoRecords(woId: string) {
     void technicians.refresh();
     const [itemsRes, repRes] = await Promise.all([
       supabase.from('work_order_items').select('*').eq('work_order_id', woId),
@@ -260,6 +290,15 @@ export default function WorkOrdersScreen() {
     const reps = (repRes.data ?? []) as Row[];
     setWoItems((itemsRes.data ?? []) as Row[]);
     setWoReport(reps.length > 0 ? reps[reps.length - 1] : null);
+  }
+
+  async function toggleWoRecords(woId: string) {
+    if (openWoId === woId) {
+      setOpenWoId(null);
+      return;
+    }
+    setOpenWoId(woId);
+    await loadWoRecords(woId);
   }
 
   async function onCreateWo() {
@@ -302,7 +341,14 @@ export default function WorkOrdersScreen() {
   }
 
   async function assignTech(woId: string, tId: string) {
-    await supabase.from('work_orders').update({ technician_id: tId }).eq('id', woId);
+    const { error } = await supabase
+      .from('work_orders')
+      .update({ technician_id: tId })
+      .eq('id', woId);
+    if (error) {
+      Alert.alert('Assignment Failed', errorMessage(error));
+      return;
+    }
     await workOrders.refresh();
   }
 
@@ -513,6 +559,12 @@ export default function WorkOrdersScreen() {
         ) : null}
       </View>
 
+      {clockError ? (
+        <ThemedText type="small" style={styles.errorText}>
+          {clockError}
+        </ThemedText>
+      ) : null}
+
       {!isTech ? (
         <View style={styles.filterBox}>
           <ThemedText type="smallBold">Filter by Technician</ThemedText>
@@ -644,6 +696,7 @@ export default function WorkOrdersScreen() {
         const schedDisplay = wo.scheduled_date
           ? `${formatDateUS(wo.scheduled_date)}${wo.scheduled_time ? ` at ${formatTime12h(wo.scheduled_time)}` : ''}`
           : 'Unscheduled';
+        const isClockingThisWo = clockingId === woId;
 
         return (
           <Card key={woId}>
@@ -673,29 +726,25 @@ export default function WorkOrdersScreen() {
             ) : null}
 
             <View style={styles.btnGrid}>
-              <Pressable style={styles.actionBtn} onPress={() => void toggleWoDetails(woId)}>
-                <ThemedText type="smallBold">{openWoId === woId ? 'Hide Details' : 'View Details'}</ThemedText>
-              </Pressable>
-
               {!done ? (
                 <Pressable
-                  style={[styles.actionBtn, styles.greenBtn]}
-                  disabled={clockingId === woId}
+                  style={[
+                    styles.actionBtn,
+                    activePunch ? styles.clockOutBtn : styles.greenBtn,
+                    isClockingThisWo && styles.btnDisabled,
+                  ]}
+                  disabled={isClockingThisWo}
                   onPress={() => void (activePunch ? handleClockOut(wo, activePunch) : handleClockIn(wo))}>
-                  <ThemedText type="smallBold" style={styles.greenBtnText}>
-                    {clockingId === woId ? 'Locating...' : activePunch ? 'Clock Out (GPS)' : 'Clock In (GPS)'}
-                  </ThemedText>
-                </Pressable>
-              ) : null}
-
-              {!done ? (
-                <Pressable
-                  style={styles.actionBtn}
-                  disabled={invitingWoId === woId}
-                  onPress={() => void handleSendCalendarInvite(wo, clientName)}>
-                  <ThemedText type="smallBold">
-                    {invitingWoId === woId ? 'Preparing...' : 'Send Calendar Invite'}
-                  </ThemedText>
+                  {isClockingThisWo ? (
+                    <View style={styles.loadingRow}>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                      <ThemedText type="smallBold" style={styles.greenBtnText}>Locating...</ThemedText>
+                    </View>
+                  ) : (
+                    <ThemedText type="smallBold" style={styles.greenBtnText}>
+                      {activePunch ? 'Clock Out (Address)' : 'Clock In (Address)'}
+                    </ThemedText>
+                  )}
                 </Pressable>
               ) : null}
 
@@ -711,6 +760,36 @@ export default function WorkOrdersScreen() {
                     if (loggedHrs > 0) setHoursWorked(loggedHrs.toFixed(2));
                   }}>
                   <ThemedText type="smallBold" style={styles.greenBtnText}>Complete Job</ThemedText>
+                </Pressable>
+              ) : null}
+
+              {!done ? (
+                <Pressable
+                  style={styles.actionBtn}
+                  disabled={openingIcsWoId === woId}
+                  onPress={() => void handleOpenCalendarFile(wo, clientName)}>
+                  <ThemedText type="smallBold">
+                    {openingIcsWoId === woId ? 'Opening...' : 'Add to Calendar'}
+                  </ThemedText>
+                </Pressable>
+              ) : null}
+
+              {!done ? (
+                <Pressable
+                  style={styles.actionBtn}
+                  disabled={invitingWoId === woId}
+                  onPress={() => void handleSendCalendarInvite(wo, clientName)}>
+                  <ThemedText type="smallBold">
+                    {invitingWoId === woId ? 'Preparing...' : 'Send Calendar Invite'}
+                  </ThemedText>
+                </Pressable>
+              ) : null}
+
+              {!isTech ? (
+                <Pressable style={styles.actionBtn} onPress={() => startEditWo(wo)}>
+                  <ThemedText type="smallBold">
+                    {editingWoId === woId ? 'Close Editor' : 'Edit Work Order'}
+                  </ThemedText>
                 </Pressable>
               ) : null}
 
@@ -737,19 +816,75 @@ export default function WorkOrdersScreen() {
               ) : null}
             </View>
 
+            {!isTech && editingWoId === woId ? (
+              <View style={styles.reportBox}>
+                <TextField label="Service Address" value={editAddress} onChangeText={setEditAddress} />
+                <TextField label="Description" value={editDesc} onChangeText={setEditDesc} />
+                <TextField label="Scheduled Date (MM/DD/YYYY)" placeholder="12/15/2026" value={editDate} onChangeText={setEditDate} />
+
+                <ThemedText type="smallBold">Custom Start Time</ThemedText>
+                <View style={styles.chipRow}>
+                  <Pressable style={[styles.chip, styles.chipActive]}>
+                    <ThemedText type="smallBold" style={styles.chipTextActive}>Custom</ThemedText>
+                  </Pressable>
+                </View>
+                <TextField
+                  label="Start Time"
+                  placeholder="e.g. 9:30 AM or 13:15"
+                  value={editCustomTime}
+                  onChangeText={setEditCustomTime}
+                />
+
+                <ThemedText type="smallBold">Duration</ThemedText>
+                <View style={styles.chipRow}>
+                  {DURATIONS.map((d) => {
+                    const active = editDuration === d.minutes;
+                    return (
+                      <Pressable key={d.minutes} onPress={() => setEditDuration(d.minutes)} style={[styles.chip, active && styles.chipActive]}>
+                        <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{d.label}</ThemedText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Button label="Save Changes" loading={savingEdit} onPress={() => void saveEditWo(woId)} />
+                <Button
+                  label={openWoId === woId ? 'Hide Logs, Items & Report' : 'Show Logs, Items & Report'}
+                  variant="ghost"
+                  onPress={() => void toggleWoRecords(woId)}
+                />
+                <Button label="Cancel" variant="ghost" onPress={() => setEditingWoId(null)} />
+              </View>
+            ) : null}
+
             {openWoId === woId ? (
               <View style={styles.reportBox}>
                 <ThemedText type="small" themeColor="textSecondary">Scheduled: {schedDisplay}</ThemedText>
+                {!done ? (
+                  <Pressable onPress={() => void handleOpenCalendarFile(wo, clientName)}>
+                    <ThemedText type="linkPrimary">Add to Calendar on Device...</ThemedText>
+                  </Pressable>
+                ) : null}
                 {!done ? (
                   <Pressable onPress={() => void handleSendCalendarInvite(wo, clientName)}>
                     <ThemedText type="linkPrimary">Export / Send .ics Calendar Invite...</ThemedText>
                   </Pressable>
                 ) : null}
-                {woLogs.map((te, idx) => (
-                  <ThemedText key={String(te.id ?? idx)} type="small" themeColor="textSecondary">
-                    GPS Log: {te.total_hours ? `${te.total_hours} hrs` : 'In Progress'} ({Number(te.clock_in_lat || 0).toFixed(4)}, {Number(te.clock_in_lng || 0).toFixed(4)})
-                  </ThemedText>
-                ))}
+                {woLogs.map((te, idx) => {
+                  const inLoc =
+                    pickString(te, ['clock_in_address']) ||
+                    `${Number(te.clock_in_latitude ?? te.clock_in_lat ?? 0).toFixed(4)}, ${Number(te.clock_in_longitude ?? te.clock_in_lng ?? 0).toFixed(4)}`;
+                  const outLoc = te.clock_out_at
+                    ? pickString(te, ['clock_out_address']) ||
+                      `${Number(te.clock_out_latitude ?? te.clock_out_lat ?? 0).toFixed(4)}, ${Number(te.clock_out_longitude ?? te.clock_out_lng ?? 0).toFixed(4)}`
+                    : null;
+                  return (
+                    <ThemedText key={String(te.id ?? idx)} type="small" themeColor="textSecondary">
+                      Time Log: {te.total_hours ? `${te.total_hours} hrs` : 'In Progress'} • In: {inLoc}
+                      {outLoc ? ` • Out: ${outLoc}` : ''}
+                    </ThemedText>
+                  );
+                })}
                 {woItems.map((it, i) => (
                   <ThemedText key={String(it.id ?? i)} type="small">• {pickString(it, ['description'])} ({String(it.quantity)}x) = ${Number(it.line_total || 0).toFixed(2)}</ThemedText>
                 ))}
@@ -761,43 +896,6 @@ export default function WorkOrdersScreen() {
                 {savedPhotos.length > 0 ? (
                   <View style={styles.thumbRow}>
                     {savedPhotos.map((uri, i) => <Image key={i} source={{ uri }} style={styles.thumb} />)}
-                  </View>
-                ) : null}
-                {!isTech && editingWoId !== woId ? (
-                  <Button label="Edit Work Order" variant="ghost" onPress={() => startEditWo(wo)} />
-                ) : null}
-                {!isTech && editingWoId === woId ? (
-                  <View style={styles.reportBox}>
-                    <TextField label="Service Address" value={editAddress} onChangeText={setEditAddress} />
-                    <TextField label="Description" value={editDesc} onChangeText={setEditDesc} />
-                    <TextField label="Scheduled Date (MM/DD/YYYY)" placeholder="12/15/2026" value={editDate} onChangeText={setEditDate} />
-
-                    <ThemedText type="smallBold">Custom Start Time</ThemedText>
-                    <View style={styles.chipRow}>
-                      <Pressable style={[styles.chip, styles.chipActive]}>
-                        <ThemedText type="smallBold" style={styles.chipTextActive}>Custom</ThemedText>
-                      </Pressable>
-                    </View>
-                    <TextField
-                      label="Start Time"
-                      placeholder="e.g. 9:30 AM or 13:15"
-                      value={editCustomTime}
-                      onChangeText={setEditCustomTime}
-                    />
-
-                    <ThemedText type="smallBold">Duration</ThemedText>
-                    <View style={styles.chipRow}>
-                      {DURATIONS.map((d) => {
-                        const active = editDuration === d.minutes;
-                        return (
-                          <Pressable key={d.minutes} onPress={() => setEditDuration(d.minutes)} style={[styles.chip, active && styles.chipActive]}>
-                            <ThemedText type="smallBold" style={active ? styles.chipTextActive : undefined}>{d.label}</ThemedText>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                    <Button label="Save Changes" loading={savingEdit} onPress={() => void saveEditWo(woId)} />
-                    <Button label="Cancel" variant="ghost" onPress={() => setEditingWoId(null)} />
                   </View>
                 ) : null}
               </View>
@@ -850,7 +948,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   greenBtn: { backgroundColor: '#16A34A', borderColor: '#16A34A' },
+  clockOutBtn: { backgroundColor: '#D97706', borderColor: '#D97706' },
   greenBtnText: { color: '#FFFFFF' },
+  btnDisabled: { opacity: 0.6 },
+  errorText: { color: '#DC2626', marginTop: 4 },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dangerBtn: { borderColor: '#FCA5A5' },
   dangerBtnText: { color: '#DC2626' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 4 },

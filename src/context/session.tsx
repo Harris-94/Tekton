@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { createContext, use, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 
 import { supabase } from '../../lib/supabase';
+import { registerPushTokenForUser } from '../services/pushNotifications';
 
 type AuthContextValue = {
   session: Session | null;
@@ -23,6 +24,26 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const claimedForUserRef = useRef<string | null>(null);
+  const registeredTokenForUserRef = useRef<string | null>(null);
+
+  async function syncPushToken(activeSession: Session | null) {
+    const userId = activeSession?.user?.id ?? null;
+    if (!userId) {
+      registeredTokenForUserRef.current = null;
+      return;
+    }
+    if (registeredTokenForUserRef.current === userId) {
+      return;
+    }
+    registeredTokenForUserRef.current = userId;
+
+    try {
+      await registerPushTokenForUser(userId);
+    } catch (err) {
+      registeredTokenForUserRef.current = null;
+      console.warn('Push token registration skipped or failed:', err);
+    }
+  }
 
   async function syncTechnicianInvite(activeSession: Session | null) {
     const userId = activeSession?.user?.id ?? null;
@@ -47,12 +68,14 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setIsLoading(false);
       if (data.session) {
         void syncTechnicianInvite(data.session);
+        void syncPushToken(data.session);
       }
     });
 
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
       void syncTechnicianInvite(nextSession);
+      void syncPushToken(nextSession);
     });
 
     return () => {
@@ -67,6 +90,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         isLoading,
         signOut: async () => {
           claimedForUserRef.current = null;
+          registeredTokenForUserRef.current = null;
           await supabase.auth.signOut();
         },
       }}>

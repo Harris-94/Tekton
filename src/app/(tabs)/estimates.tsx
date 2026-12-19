@@ -145,7 +145,13 @@ export default function EstimatesScreen() {
         .single();
       if (woErr) throw woErr;
 
-      const { data: estItemsData } = await supabase.from('estimate_items').select('*').eq('estimate_id', estId);
+      // Replace from here down through the estimates update:
+      const { data: estItemsData, error: fetchItemsErr } = await supabase
+        .from('estimate_items')
+        .select('*')
+        .eq('estimate_id', estId);
+      if (fetchItemsErr) throw fetchItemsErr;
+
       if (estItemsData && estItemsData.length > 0) {
         const woItems = estItemsData.map((it) => ({
           work_order_id: wo.id,
@@ -154,10 +160,16 @@ export default function EstimatesScreen() {
           quantity: it.quantity,
           unit_price: it.unit_price,
         }));
-        await supabase.from('work_order_items').insert(woItems);
+        const { error: woItemsErr } = await supabase.from('work_order_items').insert(woItems);
+        if (woItemsErr) throw woItemsErr;
       }
 
-      await supabase.from('estimates').update({ status: 'approved' }).eq('id', estId);
+      const { error: estUpdateErr } = await supabase
+        .from('estimates')
+        .update({ status: 'approved' })
+        .eq('id', estId);
+      if (estUpdateErr) throw estUpdateErr;
+
       await estimates.refresh();
       Alert.alert(
         'Work Order Created',
