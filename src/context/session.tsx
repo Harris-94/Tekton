@@ -25,23 +25,37 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [isLoading, setIsLoading] = useState(true);
   const claimedForUserRef = useRef<string | null>(null);
   const registeredTokenForUserRef = useRef<string | null>(null);
+  const syncingPushForUserRef = useRef<string | null>(null);
 
   async function syncPushToken(activeSession: Session | null) {
     const userId = activeSession?.user?.id ?? null;
     if (!userId) {
       registeredTokenForUserRef.current = null;
+      syncingPushForUserRef.current = null;
       return;
     }
-    if (registeredTokenForUserRef.current === userId) {
+    if (
+      registeredTokenForUserRef.current === userId ||
+      syncingPushForUserRef.current === userId
+    ) {
       return;
     }
-    registeredTokenForUserRef.current = userId;
 
+    syncingPushForUserRef.current = userId;
     try {
-      await registerPushTokenForUser(userId);
+      const token = await registerPushTokenForUser(userId);
+      if (token) {
+        registeredTokenForUserRef.current = userId;
+      } else {
+        registeredTokenForUserRef.current = null;
+      }
     } catch (err) {
       registeredTokenForUserRef.current = null;
       console.warn('Push token registration skipped or failed:', err);
+    } finally {
+      if (syncingPushForUserRef.current === userId) {
+        syncingPushForUserRef.current = null;
+      }
     }
   }
 
@@ -56,29 +70,48 @@ export function SessionProvider({ children }: PropsWithChildren) {
     }
     claimedForUserRef.current = userId;
 
-    const { error } = await supabase.rpc('claim_technician_invite');
-    if (error) {
-      console.warn('claim_technician_invite error:', error.message);
+    try {
+      const { error } = await supabase.rpc('claim_technician_invite');
+      if (error) {
+        claimedForUserRef.current = null;
+        console.warn('claim_technician_invite error:', error.message);
+      }
+    } catch (err) {
+      claimedForUserRef.current = null;
+      console.warn('claim_technician_invite threw:', err);
     }
   }
 
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setIsLoading(false);
-      if (data.session) {
-        void syncTechnicianInvite(data.session);
-        void syncPushToken(data.session);
-      }
-    });
+    let isMounted = true;
+
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!isMounted) return;
+        setSession(data.session);
+        setIsLoading(false);
+        if (data.session) {
+          void syncTechnicianInvite(data.session);
+          void syncPushToken(data.session);
+        }
+      })
+      .catch((err) => {
+        if (!isMounted) return;
+        console.warn('getSession failed:', err);
+        setIsLoading(false);
+      });
 
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!isMounted) return;
       setSession(nextSession);
+      setIsLoading(false);
       void syncTechnicianInvite(nextSession);
       void syncPushToken(nextSession);
     });
 
     return () => {
+      isMounted = false;
       data.subscription.unsubscribe();
     };
   }, []);
@@ -91,6 +124,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         signOut: async () => {
           claimedForUserRef.current = null;
           registeredTokenForUserRef.current = null;
+          syncingPushForUserRef.current = null;
           await supabase.auth.signOut();
         },
       }}>

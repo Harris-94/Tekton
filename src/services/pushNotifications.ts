@@ -21,7 +21,7 @@ function ensureNotificationHandler(): void {
     });
     handlerConfigured = true;
   } catch (err) {
-    console.warn('Failed to configure notification handler:', err);
+    console.warn('[push-debug] Failed to configure notification handler:', err);
   }
 }
 
@@ -35,6 +35,10 @@ function getEasProjectId(): string | null {
 
 export async function registerPushTokenForUser(userId: string): Promise<string | null> {
   if (!userId || Platform.OS === 'web') {
+    console.warn('[push-debug] skipped: missing userId or web platform', {
+      hasUserId: Boolean(userId),
+      platform: Platform.OS,
+    });
     return null;
   }
 
@@ -57,17 +61,22 @@ export async function registerPushTokenForUser(userId: string): Promise<string |
     }
 
     if (finalStatus !== 'granted') {
+      console.warn('[push-debug] no-permission:', { existingStatus, finalStatus });
       return null;
     }
 
     const projectId = getEasProjectId();
     if (!projectId) {
-      console.warn('Missing EAS projectId in Expo config; skipping push token registration.');
+      console.warn('[push-debug] no-projectId:', {
+        expoConfigProjectId: Constants?.expoConfig?.extra?.eas?.projectId ?? null,
+        easConfigProjectId: Constants?.easConfig?.projectId ?? null,
+      });
       return null;
     }
 
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     if (!token) {
+      console.warn('[push-debug] no-token: getExpoPushTokenAsync returned empty', { projectId });
       return null;
     }
 
@@ -82,13 +91,19 @@ export async function registerPushTokenForUser(userId: string): Promise<string |
     );
 
     if (error) {
-      console.warn('Failed to upsert push token:', error.message);
+      console.warn('[push-debug] upsert-error:', {
+        message: error.message,
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+      });
       return null;
     }
 
+    console.warn('[push-debug] registered ok:', { userId, platform: Platform.OS });
     return token;
   } catch (err) {
-    console.warn('Push token registration failed:', err);
+    console.warn('[push-debug] catch-error:', err);
     return null;
   }
 }
