@@ -27,6 +27,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const registeredTokenForUserRef = useRef<string | null>(null);
   const syncingPushForUserRef = useRef<string | null>(null);
 
+  function resetAuthSyncRefs() {
+    claimedForUserRef.current = null;
+    registeredTokenForUserRef.current = null;
+    syncingPushForUserRef.current = null;
+  }
+
   async function syncPushToken(activeSession: Session | null) {
     const userId = activeSession?.user?.id ?? null;
     if (!userId) {
@@ -94,6 +100,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (data.session) {
           void syncTechnicianInvite(data.session);
           void syncPushToken(data.session);
+        } else {
+          resetAuthSyncRefs();
         }
       })
       .catch((err) => {
@@ -102,10 +110,16 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setIsLoading(false);
       });
 
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!isMounted) return;
       setSession(nextSession);
       setIsLoading(false);
+
+      if (event === 'SIGNED_OUT' || !nextSession?.user) {
+        resetAuthSyncRefs();
+        return;
+      }
+
       void syncTechnicianInvite(nextSession);
       void syncPushToken(nextSession);
     });
@@ -122,9 +136,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         session,
         isLoading,
         signOut: async () => {
-          claimedForUserRef.current = null;
-          registeredTokenForUserRef.current = null;
-          syncingPushForUserRef.current = null;
+          resetAuthSyncRefs();
           await supabase.auth.signOut();
         },
       }}>
