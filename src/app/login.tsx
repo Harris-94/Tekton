@@ -3,6 +3,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
@@ -21,6 +22,7 @@ export default function LoginScreen() {
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
@@ -82,60 +84,78 @@ export default function LoginScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safe}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.keyboard}>
-          <View style={styles.header}>
-            <ThemedText type="subtitle">Tekton</ThemedText>
-            <ThemedText themeColor="textSecondary">
-              {mode === 'login'
-                ? 'Sign in to manage estimates, work, and invoices.'
-                : 'Create an account to start tracking jobs.'}
-            </ThemedText>
-          </View>
-
-          <Card>
-            <View style={styles.modeRow}>
-              <ModeTab label="Login" selected={mode === 'login'} onPress={() => setMode('login')} />
-              <ModeTab
-                label="Sign Up"
-                selected={mode === 'signup'}
-                onPress={() => setMode('signup')}
-              />
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View style={styles.header}>
+              <ThemedText type="subtitle">Tekton</ThemedText>
+              <ThemedText themeColor="textSecondary">
+                {mode === 'login'
+                  ? 'Sign in to manage estimates, work, and invoices.'
+                  : 'Create an account to start tracking jobs.'}
+              </ThemedText>
             </View>
 
-            <TextField
-              label="Email"
-              autoCapitalize="none"
-              autoComplete="email"
-              keyboardType="email-address"
-              placeholder="you@shop.com"
-              value={email}
-              onChangeText={setEmail}
-            />
-            <TextField
-              label="Password"
-              autoCapitalize="none"
-              autoComplete={mode === 'login' ? 'password' : 'new-password'}
-              placeholder="At least 6 characters"
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-            />
+            <Card>
+              <View style={styles.modeRow}>
+                <ModeTab label="Login" selected={mode === 'login'} onPress={() => setMode('login')} />
+                <ModeTab
+                  label="Sign Up"
+                  selected={mode === 'signup'}
+                  onPress={() => setMode('signup')}
+                />
+              </View>
 
-            {message ? (
-              <ThemedText type="small" themeColor={isError ? 'danger' : 'success'}>
-                {message}
-              </ThemedText>
-            ) : null}
+              <TextField
+                label="Email"
+                autoCapitalize="none"
+                autoComplete="email"
+                keyboardType="email-address"
+                placeholder="you@shop.com"
+                value={email}
+                onChangeText={setEmail}
+              />
 
-            <Button
-              label={mode === 'login' ? 'Sign In' : 'Create Account'}
-              loading={submitting}
-              onPress={() => {
-                void onSubmit();
-              }}
-            />
-          </Card>
+              <View style={styles.passwordWrap}>
+                <TextField
+                  label="Password"
+                  autoCapitalize="none"
+                  autoComplete={mode === 'login' ? 'password' : 'new-password'}
+                  placeholder="At least 6 characters"
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <Pressable
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                  style={styles.toggleBtn}>
+                  <ThemedText type="smallBold" themeColor="textSecondary">
+                    {showPassword ? 'Hide' : 'Show'}
+                  </ThemedText>
+                </Pressable>
+              </View>
+
+              {message ? (
+                <ThemedText type="small" themeColor={isError ? 'danger' : 'success'}>
+                  {message}
+                </ThemedText>
+              ) : null}
+
+              <Button
+                label={mode === 'login' ? 'Sign In' : 'Create Account'}
+                loading={submitting}
+                onPress={() => {
+                  void onSubmit();
+                }}
+              />
+            </Card>
+          </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -169,8 +189,12 @@ const styles = StyleSheet.create({
   },
   keyboard: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: Spacing.three,
+    paddingBottom: 120,
     gap: Spacing.four,
   },
   header: {
@@ -190,5 +214,15 @@ const styles = StyleSheet.create({
   },
   modeTabSelected: {
     backgroundColor: 'rgba(32, 138, 239, 0.12)',
+  },
+  passwordWrap: {
+    position: 'relative',
+  },
+  toggleBtn: {
+    position: 'absolute',
+    right: Spacing.three,
+    bottom: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
 });
