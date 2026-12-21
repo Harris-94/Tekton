@@ -35,9 +35,6 @@ export default function DirectoryScreen() {
   const [techEmail, setTechEmail] = useState('');
   const [payRate, setPayRate] = useState('');
   const [billableRate, setBillableRate] = useState('');
-  const [plumbingCert, setPlumbingCert] = useState(false);
-  const [electricalCert, setElectricalCert] = useState(false);
-  const [hvacCert, setHvacCert] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
   const clients = useSupabaseList('clients');
@@ -68,7 +65,7 @@ export default function DirectoryScreen() {
     setPhone(''); setContactName(''); setBusinessName('');
     setEmail1(''); setAddress1(''); setAddress2(''); setNotes('');
     setTechName(''); setTechEmail(''); setPayRate(''); setBillableRate('');
-    setPlumbingCert(false); setElectricalCert(false); setHvacCert(false); setIsAdmin(false);
+    setIsAdmin(false);
     setFormError(null);
   }
 
@@ -93,9 +90,6 @@ export default function DirectoryScreen() {
     setTechEmail(pickString(row, ['email']));
     setPayRate(row.pay_rate != null ? String(row.pay_rate) : '');
     setBillableRate(row.billable_rate != null ? String(row.billable_rate) : '');
-    setPlumbingCert(Boolean(row.plumbing_cert));
-    setElectricalCert(Boolean(row.electrical_cert));
-    setHvacCert(Boolean(row.hvac_cert));
     setIsAdmin(Boolean(row.is_admin));
     setShowForm(true);
   }
@@ -139,9 +133,6 @@ export default function DirectoryScreen() {
       email: techEmail.trim() || null,
       pay_rate: payRate ? Number(payRate) : null,
       billable_rate: billableRate ? Number(billableRate) : null,
-      plumbing_cert: plumbingCert,
-      electrical_cert: electricalCert,
-      hvac_cert: hvacCert,
       is_admin: isAdmin,
       active: true,
     };
@@ -157,6 +148,7 @@ export default function DirectoryScreen() {
     } catch (err) { setFormError(errorMessage(err)); }
     finally { setSaving(false); }
   }
+
   async function toggleTechAdmin(row: Row) {
     const id = String(row.id);
     const nextAdmin = !row.is_admin;
@@ -250,24 +242,20 @@ export default function DirectoryScreen() {
           <TextField label="Email" autoCapitalize="none" keyboardType="email-address" placeholder="mike@company.com" value={techEmail} onChangeText={setTechEmail} />
           <TextField label="Pay Rate ($/hr)" keyboardType="decimal-pad" placeholder="35" value={payRate} onChangeText={setPayRate} />
           <TextField label="Billable Rate ($/hr)" keyboardType="decimal-pad" placeholder="95" value={billableRate} onChangeText={setBillableRate} />
+
           <View style={styles.certRow}>
-            {(['Plumbing', 'Electrical', 'HVAC'] as const).map((cert) => {
-              const isOn = cert === 'Plumbing' ? plumbingCert : cert === 'Electrical' ? electricalCert : hvacCert;
-              const toggle = cert === 'Plumbing' ? () => setPlumbingCert(!plumbingCert) : cert === 'Electrical' ? () => setElectricalCert(!electricalCert) : () => setHvacCert(!hvacCert);
-              return (
-                <Pressable key={cert} onPress={toggle} style={[styles.certChip, isOn && styles.certChipActive]}>
-                  <ThemedText type="smallBold" style={isOn ? styles.certTextActive : undefined}>{isOn ? `✓ ${cert}` : cert}</ThemedText>
-                </Pressable>
-              );
-            })}
             <Pressable onPress={() => setIsAdmin(!isAdmin)} style={[styles.certChip, isAdmin && styles.adminChipActive]}>
-              <ThemedText type="smallBold" style={isAdmin ? styles.certTextActive : undefined}>{isAdmin ? '✓ Admin Access' : 'Admin Access'}</ThemedText>
+              <ThemedText type="smallBold" style={isAdmin ? styles.certTextActive : undefined}>
+                {isAdmin ? '✓ Admin Access' : 'Admin Access'}
+              </ThemedText>
             </Pressable>
           </View>
+
           {formError ? <ThemedText type="small" themeColor="danger">{formError}</ThemedText> : null}
           <Button label={editingId ? 'Update Technician' : 'Save Technician'} loading={saving} onPress={() => void onSave()} />
         </Card>
       ) : null}
+
       {active.error ? <EmptyState title={`Could not load ${view}`} detail={active.error} /> : null}
       {!active.error && !active.loading && filteredRows.length === 0 ? (
         <EmptyState title={`No matching ${view}`} detail={q ? 'Try a different search term.' : `Add a ${singular.toLowerCase()} to get started.`} />
@@ -297,7 +285,6 @@ export default function DirectoryScreen() {
         }
 
         const admin = Boolean(row.is_admin);
-        const certs = [row.plumbing_cert && 'Plumbing', row.electrical_cert && 'Electrical', row.hvac_cert && 'HVAC'].filter(Boolean).join(' • ');
         return (
           <Card key={String(row.id ?? idx)}>
             <View style={styles.rowTop}>
@@ -305,7 +292,6 @@ export default function DirectoryScreen() {
               {admin ? <Badge label="Admin" tone="success" /> : null}
             </View>
             {row.billable_rate != null ? <ThemedText type="small" themeColor="textSecondary">${String(row.billable_rate)}/hr billable</ThemedText> : null}
-            {certs ? <ThemedText type="small" themeColor="textSecondary">{certs}</ThemedText> : null}
             {pickString(row, ['phone']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['phone'])}</ThemedText> : null}
             {pickString(row, ['email']) ? <ThemedText type="small" themeColor="textSecondary">{pickString(row, ['email'])}</ThemedText> : null}
 
@@ -336,7 +322,6 @@ const styles = StyleSheet.create({
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   certRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 4 },
   certChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#CBD5E1' },
-  certChipActive: { backgroundColor: '#F97316', borderColor: '#F97316' },
   adminChipActive: { backgroundColor: '#16A34A', borderColor: '#16A34A' },
   certTextActive: { color: '#FFFFFF' },
   btnGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
