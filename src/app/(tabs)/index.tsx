@@ -54,6 +54,14 @@ function extractPhotoUrls(row: Row): string[] {
   return Array.from(new Set(urls));
 }
 
+function parseStartNumber(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return 0;
+  return Math.floor(parsed);
+}
+
 export default function SummaryScreen() {
   const { session, signOut } = useSession();
   const { isTech, isAdminTech, ownerUserId, techName } = useUserRole();
@@ -71,6 +79,8 @@ export default function SummaryScreen() {
   const [companyAddress, setCompanyAddress] = useState('');
   const [defaultRate, setDefaultRate] = useState('95');
   const [paymentLink, setPaymentLink] = useState('');
+  const [woStartNumber, setWoStartNumber] = useState('');
+  const [invoiceStartNumber, setInvoiceStartNumber] = useState('');
 
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -96,6 +106,12 @@ export default function SummaryScreen() {
       setCompanyAddress(data.address || '');
       setDefaultRate(String(data.default_billable_rate ?? 95));
       setPaymentLink(data.payment_link ?? '');
+      setWoStartNumber(
+        data.work_order_start_number ? String(data.work_order_start_number) : ''
+      );
+      setInvoiceStartNumber(
+        data.invoice_start_number ? String(data.invoice_start_number) : ''
+      );
 
       setLogoUrl(data.logo_url || null);
     }
@@ -137,6 +153,9 @@ export default function SummaryScreen() {
     if (!session?.user.id) return;
     setSavingProfile(true);
     try {
+      const parsedWoStart = parseStartNumber(woStartNumber);
+      const parsedInvoiceStart = parseStartNumber(invoiceStartNumber);
+
       const { error } = await supabase.from('company_profiles').upsert({
         user_id: session.user.id,
         company_name: companyName.trim() || 'Tekton Field Services',
@@ -147,8 +166,12 @@ export default function SummaryScreen() {
         logo_url: logoUrl,
         updated_at: new Date().toISOString(),
         payment_link: paymentLink.trim() || null,
+        work_order_start_number: parsedWoStart,
+        invoice_start_number: parsedInvoiceStart,
       });
       if (error) throw error;
+      setWoStartNumber(parsedWoStart > 0 ? String(parsedWoStart) : '');
+      setInvoiceStartNumber(parsedInvoiceStart > 0 ? String(parsedInvoiceStart) : '');
       setShowProfile(false);
       Alert.alert('Saved', 'Company profile updated!');
     } catch (err) {
@@ -516,6 +539,20 @@ export default function SummaryScreen() {
             keyboardType="decimal-pad"
             value={defaultRate}
             onChangeText={setDefaultRate}
+          />
+          <TextField
+            label="Work Order Start Number (blank = 0)"
+            keyboardType="number-pad"
+            placeholder="0"
+            value={woStartNumber}
+            onChangeText={setWoStartNumber}
+          />
+          <TextField
+            label="Invoice Start Number (blank = 0)"
+            keyboardType="number-pad"
+            placeholder="0"
+            value={invoiceStartNumber}
+            onChangeText={setInvoiceStartNumber}
           />
           <TextField
             label="Payment Link"
